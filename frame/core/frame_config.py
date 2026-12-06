@@ -11,28 +11,32 @@ class ConfigManager:
 
     @classmethod
     def init_class(cls):
+        from frame.core.frame_log import get_logger
+        logger = get_logger()
         # 获取测试床
         cls.user_config = {}
         cls.default_config = CONFIG_DICT
         # 读取用户自定义配置文件
-        print(' =========================================== ')
+        logger.info(' =========================================== ')
         self_conf = None
-        print('自定义配置文件格式应为 : ', '{"user_conf": {},"frame_conf": {}}')
+        logger.info('自定义配置文件格式应为 : {"user_conf": {},"frame_conf": {}}')
         if os.path.exists('self_conf.json'):
-            print('根目录存在自定义配置文件 : ', 'self_conf.json')
-            self_conf = json.loads(open('self_conf.json').read())
+            logger.info('根目录存在自定义配置文件 : self_conf.json')
+            with open('self_conf.json', encoding='utf-8') as f:
+                self_conf = json.load(f)
             for k in self_conf['frame_conf']:
                 cls.default_config[k] = self_conf['frame_conf'][k]
         else:
-            print('根目录不存在自定义配置文件 : ', 'self_conf.json')
-        print('当前测试床为 : ', cls.default_config['TEST_BED'])
+            logger.info('根目录不存在自定义配置文件 : self_conf.json')
+        logger.info(f"当前测试床为 : {cls.default_config['TEST_BED']}")
         task_bed_path = os.path.join(os.path.join(cls.default_config['PROJECT_NAME'], 'config'), cls.default_config['TEST_BED'] + '.json')
-        print('测试床路径为 : ', task_bed_path)
-        cls.user_config = json.loads(open(task_bed_path).read())
+        logger.info(f'测试床路径为 : {task_bed_path}')
+        with open(task_bed_path, encoding='utf-8') as f:
+            cls.user_config = json.load(f)
         if self_conf is not None:
             for k in self_conf['user_conf']:
                 cls.user_config[k] = self_conf['user_conf'][k]
-        print(' =========================================== ')
+        logger.info(' =========================================== ')
 
     @classmethod
     def get(cls, key: str, default_value=None) -> Any:

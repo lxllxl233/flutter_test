@@ -9,7 +9,8 @@ from typing import List, Optional
 
 from frame.core.frame_bean import FrameBean
 from frame.core.frame_config import ConfigManager
-from frame.core.frame_log import TestLogger
+from frame.core.frame_log import TestLogger, get_logger
+from project_config import CONFIG_DICT
 
 
 class FrameApplication:
@@ -18,6 +19,15 @@ class FrameApplication:
     """
 
     def __init__(self):
+        # 日志服务要在配置初始化之前就绪，配置阶段的输出也走框架日志
+        default_log_dir = CONFIG_DICT.get('LOG_DIR', 'logs')
+        logger = TestLogger(
+            log_level="DEBUG",
+            log_dir=default_log_dir,
+            enable_screenshot=True
+        )
+        FrameBean.set_bean('logger', logger)
+
         # 初始化配置
         config_manager = ConfigManager
         config_manager.init_class()
@@ -25,46 +35,51 @@ class FrameApplication:
         self.base_dir = config_manager.get('PROJECT_ROOT')
         self.report_dir = config_manager.get('REPORT_DIR')
         self.log_dir = config_manager.get('LOG_DIR')
-        # 初始化日志
-        logger = TestLogger(
-            log_level="DEBUG",
-            log_dir=self.log_dir,
-            enable_screenshot=True
-        )
+
+        # 自定义配置可能改了日志目录，这时按最终目录重建日志服务
+        if os.path.normpath(str(self.log_dir)) != os.path.normpath(str(default_log_dir)):
+            logger = TestLogger(
+                log_level="DEBUG",
+                log_dir=self.log_dir,
+                enable_screenshot=True
+            )
+            FrameBean.set_bean('logger', logger)
+
         # 初始化目录
         self._init_directories()
-        FrameBean.set_bean('logger', logger)
 
     def _init_directories(self):
         """
         初始化必要的目录（报告目录和日志目录）。
         """
-        print(self.report_dir)
+        get_logger().info(f'报告目录：{self.report_dir}')
         os.makedirs(self.report_dir, exist_ok=True)
         os.makedirs(self.log_dir, exist_ok=True)
 
     def run(self):
+        logger = get_logger()
         try:
             task = self.config_manager.get('TASK', None)
             case_ids = []
             if task is not None:
                 task_file_path = os.path.join(os.path.join(self.config_manager.get('PROJECT_NAME'), 'task'), task+'.json')
-                print('任务文件路径 : ', task_file_path)
-                case_ids = json.load(open(task_file_path))['case_ids']
-                print(case_ids)
+                logger.info(f'任务文件路径：{task_file_path}')
+                with open(task_file_path, encoding='utf-8') as f:
+                    case_ids = json.load(f)['case_ids']
+                logger.info(f'用例id：{case_ids}')
             pytest_args = self._build_pytest_args(case_ids)
 
             # 运行测试
-            print(pytest_args)
             exit_code = self._run_tests(pytest_args)
-            print('用例执行完成，退出码 ：', exit_code)
+            logger.info(f'用例执行完成，退出码：{exit_code}')
             # 判断是否生成allure报告
-            print(self.config_manager.get('AUTO_CREATE_ALLURE_REPORT'))
-            if self.config_manager.get('AUTO_CREATE_ALLURE_REPORT'):
-                print('开始生成测试报告')
+            auto_report = self.config_manager.get('AUTO_CREATE_ALLURE_REPORT')
+            logger.info(f'自动生成测试报告：{auto_report}')
+            if auto_report:
+                logger.info('开始生成测试报告')
                 os.system(f'allure generate {self.allure_dir} -o {self.allure_report_dir} --clean')
         except Exception as e:
-            print(f"❌ 框架启动失败: {str(e)}")
+            logger.error(f'框架启动失败：{e}')
             sys.exit(1)
 
     def _load_task(self, task_file: str) -> List[str]:
@@ -88,7 +103,7 @@ class FrameApplication:
         if not test_ids:
             raise ValueError("任务文件中未找到有效的用例ID")
 
-        print(f"📄 已加载任务文件: {task_file}")
+        get_logger().info(f'已加载任务文件：{task_file}')
         return test_ids
 
     def _build_pytest_args(self, test_ids: Optional[List[str]] = None) -> List[str]:
@@ -99,11 +114,11 @@ class FrameApplication:
         :return: pytest 参数列表。
         """
         args = self._parse_args()
-        print(args)
+        get_logger().info(f'控制台参数：{args}')
         current_time = datetime.now().strftime("%Y_%m_%d_%H_%M_%S")
         self.allure_dir = os.path.join(self.config_manager.get('REPORT_DIR'), current_time)
         self.allure_report_dir = os.path.join(self.allure_dir, 'report')
-        print('当前allure输出位置 : ', self.allure_dir)
+        get_logger().info(f'当前allure输出位置：{self.allure_dir}')
         os.makedirs(self.allure_dir, exist_ok=True)
         os.makedirs(self.allure_report_dir, exist_ok=True)
         pytest_args = [
@@ -122,15 +137,16 @@ class FrameApplication:
 
         :param pytest_args: pytest 参数列表。
         """
-        print("🚀 启动测试框架...")
-        print(pytest_args)
+        logger = get_logger()
+        logger.info('启动测试框架...')
+        logger.info(f'pytest 参数：{pytest_args}')
         exit_code = pytest.main(pytest_args)
 
         # 输出结果
         if exit_code == 0:
-            print("✅ 所有测试通过！")
+            logger.info('所有测试通过！')
         else:
-            print(f"❌ 测试失败，退出码: {exit_code}")
+            logger.error(f'测试失败，退出码：{exit_code}')
 
         return exit_code
 

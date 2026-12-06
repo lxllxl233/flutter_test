@@ -25,6 +25,7 @@ README 图片解析异常可以查看 ： https://gitee.com/lxl-plus/flutter_tes
 - [x] 测试床编排
 - [x] 基本可视化【简单的运行后通过查看】
 - [x] 测试报告，目前由allure生成，依赖allure
+- [x] DSL 用例（`.dsl` 文本用例自动转成 pytest 用例运行）
 - [ ] ai分析测试用例【实验中】
 - [ ] 用例管理系统【包括测试用例、关键字、测试任务、测试床、构建下发、构建进度查看】
 
@@ -61,7 +62,12 @@ python main.py
 ### 用例编写
 一个用例的基本结构如下，需要注意的是 case_tags 里要包含用例 case_id 里的用例id
 
-框架通过FrameBean获取日志服务（自定义的服务也可以通过该类获取）
+框架通过FrameBean获取日志服务（自定义的服务也可以通过该类获取）。用例、关键字、前后置里统一用框架 logger 输出，不要用 print：
+
+```python
+from frame.core.frame_log import get_logger
+logger = get_logger()
+```
 
 步骤与断言使用框架提供的组件
 ```python
@@ -105,15 +111,18 @@ simple_project/
 
 ```python
 import pytest
+from frame.core.frame_log import get_logger
 from frame.utils.http_utils import HttpClient
+
+logger = get_logger()
 
 
 @pytest.fixture(scope='class')
 def frame_request():
-    print('前置：创建 HttpClient')
+    logger.info('前置：创建 HttpClient')
     client = HttpClient(base_url='https://tags.growingio.com')
     yield client
-    print('后置：关闭 HttpClient 会话')
+    logger.info('后置：关闭 HttpClient 会话')
     client.session.close()
 ```
 
@@ -122,13 +131,16 @@ def frame_request():
 ```python
 import pytest
 from frame.core.frame_config import ConfigManager
+from frame.core.frame_log import get_logger
+
+logger = get_logger()
 
 
 @pytest.fixture(scope='module')
 def demo_testbed():
-    print('前置：读取 demos 特性测试床配置')
+    logger.info('前置：读取 demos 特性测试床配置')
     yield {'remote_ip': ConfigManager.get('remote_ip')}
-    print('后置：清理 demos 特性环境')
+    logger.info('后置：清理 demos 特性环境')
 ```
 
 用例通过参数名使用夹具，需要哪个就传哪个：
@@ -152,6 +164,129 @@ class TestFrame:
 | 用标记位（如 `already_do`）实现"只初始化一次" | 直接给 fixture 设置对应 `scope`，无需标记位 |
 
 > pytest 原生不支持 unittest 的 `setUp` / `tearDown`，需要前后置时一律改用 fixture + yield。
+
+### DSL 用例编写
+除了 Python 用例，也可以用 DSL 文本写用例。把 `.dsl` 文件放在 `cases` 目录下，pytest 会自动把它转换成 pytest 用例执行，`-m` 过滤、allure 报告、框架日志和钩子都和普通用例一致。
+
+```text
+# 文件：simple_project/cases/demos/demo_case.dsl
+用例.基本信息(
+    用例id=["TC101"],
+    用例名称="DSL 用例 1",
+    用例标签=["TC101", "DSL"],
+    用例作者="lxl",
+).前后置(
+    fixure_0=公共前后置示例,   # 来自 cases/conftest.py
+    fixure_1=前后置示例1,      # 来自 cases/demos/conftest.py
+    fixure_2=前后置示例2,
+).步骤(
+    "步骤1的描述",
+    x=1,
+    y=2,
+    a=关键字1(参数1=x, 参数2=y),
+    输出("输出内容: {a}"),
+    断言(a == x, 成功提示="成功提示", 失败提示="失败提示"),
+).步骤(
+    "步骤2的描述",
+    a=关键字2(参数1=x, 参数2=y, 等待次数=3, 等待间隔=3, 等待条件=lambda res: res == x),
+    输出("输出内容: {a}"),
+    断言(a == x, 成功提示="成功提示", 失败提示="失败提示"),
+).步骤(
+    输出("公共前后置返回的是: {fixure_0}"),
+    输出("fixure_1夹具返回的是: {fixure_1}"),
+)
+```
+
+写法说明：
+
+- `用例id` 必填；`用例标签` 会自动补上所有用例id，方便任务文件按 id 过滤；
+- `前后置` 把夹具绑定到 DSL 变量，步骤里用 `{变量}` 或表达式引用；
+- `步骤` 的第一个字符串是步骤描述，之后 `名称=表达式` 是赋值，裸表达式一般是关键字调用、`输出`、`断言`；
+- 表达式就是 Python 表达式，可以用前面步骤的变量、夹具返回值，也支持 lambda；
+- 参数之间逗号、换行都行，中文全角标点会自动转半角，支持 `#` 注释。
+
+前后置只有两种类型，放的位置决定作用范围：
+
+```text
+simple_project/cases/
+├── conftest.py              # 公共前后置：所有 DSL 用例可用
+└── demos/
+    ├── conftest.py          # 特性前后置：只有 demos 目录下的 DSL 用例可用
+    ├── data/                # 造数据可以继续嵌套模块（users.py / orders.py）
+    └── demo_case.dsl
+```
+
+- 公共前后置：写在 `cases/conftest.py`；
+- 特性前后置：写在 `cases/<特性目录>/conftest.py`，其它特性目录引用不到，天然隔离；
+- 两者都用 `@frame_fixure` 声明，它同时是 pytest fixture，yield 之前是前置、yield 之后是后置；
+- 夹具可以调用 `cases` 下更深层的模块来造数据，示例里 `data/users.py`、`data/orders.py` 组合出用户和订单数据。
+
+```python
+# cases/conftest.py：公共前后置
+from frame.core.dsl import frame_fixure
+from frame.core.frame_log import get_logger
+
+logger = get_logger()
+
+
+@frame_fixure(name='公共前后置示例')
+def common_fixture():
+    logger.info('前置：公共前后置示例')
+    yield '公共数据'
+    logger.info('后置：公共前后置示例')
+```
+
+```python
+# cases/demos/conftest.py：特性前后置
+from frame.core.dsl import frame_fixure
+from simple_project.cases.demos.data.users import build_user
+
+
+@frame_fixure(name='前后置示例1')
+def feature_fixture_1():
+    yield '示例1的返回值'
+
+
+@frame_fixure(name='前后置示例2')
+def feature_fixture_2():
+    yield build_user('tester')
+```
+
+关键字放在 `case_lib` 目录下（该目录下的模块会被自动导入完成注册），代码仍然是普通 Python 函数，用 `@frame_keyword` 映射名称与参数：
+
+```python
+# simple_project/case_lib/dsl_demo.py
+from frame.core.dsl import frame_keyword
+
+
+@frame_keyword(name='关键字1', params={'参数1': 'param1', '参数2': 'param2'})
+def keyword_1(param1=None, param2=None):
+    return param1
+
+
+@frame_keyword(name='必填关键字', params={'必填值': 'required_value'})
+def keyword_required(required_value):
+    return required_value
+```
+
+参数规则：
+
+- `params` 把 DSL 参数名映射到 Python 形参名，没在映射里的参数按同名处理；
+- DSL 没传的参数按原函数默认值处理，例如 `关键字1(参数1=5)` 里 `参数2` 用默认值 `None`；
+- 原函数没有默认值的参数如果 DSL 没传，会在调用前直接报错，例如 `关键字「必填关键字」参数不合法：missing a required argument: 'required_value'`；
+- 关键字默认 `is_retry=True`，自动套框架的 `retry` 装饰器。
+
+重试关键字可以在 DSL 里用中文参数触发重试，它们会映射到框架 `retry` 装饰器的参数：
+
+| DSL 参数 | retry 参数 | 说明 |
+| --- | --- | --- |
+| `等待次数` | `r_retry_count` | 重试次数 |
+| `等待间隔` | `r_wait_time` | 每次重试的等待秒数 |
+| `等待条件` | `r_expr` | 返回值满足该表达式才算成功 |
+
+DSL 核心代码在 `frame/core/dsl` 下：`parser.py` 解析 DSL，`registry.py` 提供 `frame_keyword` / `frame_fixure`，`runtime.py` 执行用例，`compiler.py` 把用例包装成 pytest 用例，`plugin.py` 负责收集 `.dsl` 文件。
+
+想运行 DSL 用例，在任务文件的 `case_ids` 里加上对应用例 id 即可，或者直接用 `-m` 过滤。
 ### 测试床添加
 可以在项目目录下面建测试床，json文件可以随需要填写
 ![img.png](./img/测试床.png)

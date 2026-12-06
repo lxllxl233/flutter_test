@@ -148,3 +148,35 @@ def log_exceptions(func):
             raise
 
     return wrapper
+
+
+_FALLBACK_LOGGER = None
+
+
+def get_logger():
+    """获取框架日志服务。
+
+    配置初始化、日志服务注册之前也能安全调用：此时退化为标准 logging，
+    输出到控制台；日志服务就绪后统一走 FrameBean 里的 TestLogger。
+    """
+    try:
+        from frame.core.frame_bean import FrameBean
+        return FrameBean.get_service('logger')
+    except KeyError:
+        return _fallback_logger()
+
+
+def _fallback_logger() -> logging.Logger:
+    global _FALLBACK_LOGGER
+    if _FALLBACK_LOGGER is None:
+        fallback = logging.getLogger('flutter_test.bootstrap')
+        if not fallback.handlers:
+            handler = logging.StreamHandler(sys.stdout)
+            handler.setFormatter(
+                logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
+            )
+            fallback.addHandler(handler)
+        fallback.setLevel(logging.INFO)
+        fallback.propagate = False
+        _FALLBACK_LOGGER = fallback
+    return _FALLBACK_LOGGER
