@@ -28,6 +28,24 @@ class ConfigManager:
                 cls.default_config[k] = self_conf['frame_conf'][k]
         else:
             logger.info('根目录不存在自定义配置文件 : self_conf.json')
+        # 桌面客户端 / CI 可以通过环境变量覆盖项目、测试床和测试计划，便于切换执行范围
+        frame_overrides = self_conf.get('frame_conf', {}) if self_conf else {}
+        env_project = os.environ.get('FRAME_PROJECT_NAME')
+        env_root = os.environ.get('FRAME_PROJECT_ROOT')
+        env_test_bed = os.environ.get('FRAME_TEST_BED')
+        env_task = os.environ.get('FRAME_TASK')
+        if env_project:
+            cls.default_config['PROJECT_NAME'] = env_project
+            if 'LOG_DIR' not in frame_overrides:
+                cls.default_config['LOG_DIR'] = os.path.join(env_project, 'case_log')
+            if 'REPORT_DIR' not in frame_overrides:
+                cls.default_config['REPORT_DIR'] = os.path.join(env_project, 'report')
+        if env_root:
+            cls.default_config['PROJECT_ROOT'] = env_root
+        if env_test_bed:
+            cls.default_config['TEST_BED'] = env_test_bed
+        if env_task:
+            cls.default_config['TASK'] = env_task
         logger.info(f"当前测试床为 : {cls.default_config['TEST_BED']}")
         task_bed_path = os.path.join(os.path.join(cls.default_config['PROJECT_NAME'], 'config'), cls.default_config['TEST_BED'] + '.json')
         logger.info(f'测试床路径为 : {task_bed_path}')

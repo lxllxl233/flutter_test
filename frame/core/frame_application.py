@@ -59,14 +59,19 @@ class FrameApplication:
     def run(self):
         logger = get_logger()
         try:
-            task = self.config_manager.get('TASK', None)
             case_ids = []
-            if task is not None:
-                task_file_path = os.path.join(os.path.join(self.config_manager.get('PROJECT_NAME'), 'task'), task+'.json')
-                logger.info(f'任务文件路径：{task_file_path}')
-                with open(task_file_path, encoding='utf-8') as f:
-                    case_ids = json.load(f)['case_ids']
-                logger.info(f'用例id：{case_ids}')
+            env_case_ids = os.environ.get('FRAME_CASE_IDS', '').strip()
+            if env_case_ids:
+                case_ids = [item.strip() for item in env_case_ids.split(',') if item.strip()]
+                logger.info(f'客户端指定用例id：{case_ids}')
+            else:
+                task = self.config_manager.get('TASK', None)
+                if task is not None:
+                    task_file_path = os.path.join(os.path.join(self.config_manager.get('PROJECT_NAME'), 'task'), task+'.json')
+                    logger.info(f'任务文件路径：{task_file_path}')
+                    with open(task_file_path, encoding='utf-8') as f:
+                        case_ids = json.load(f)['case_ids']
+                    logger.info(f'用例id：{case_ids}')
             pytest_args = self._build_pytest_args(case_ids)
 
             # 运行测试

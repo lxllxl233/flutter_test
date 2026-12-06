@@ -5,7 +5,8 @@
 * ``frame_keyword``：关键字装饰器，写在 ``case_lib`` 下，映射名称与参数，
   默认 ``is_retry=True``，自动套用框架的重试装饰器；
 * ``frame_fixure``：前后置装饰器，同时是 pytest fixture，写在
-  ``cases/conftest.py``（公共）或 ``cases/<特性>/conftest.py``（特性）里；
+  ``cases/conftest.py``（公共）、``cases/<模块>/conftest.py``（模块）或
+  更深层的子模块 conftest 里；``auto_use=True`` 时自动生效；
 * ``parse_file`` / ``parse_text``：把 DSL 解析成用例节点；
 * ``run_case``：执行一条解析后的用例；
 * ``DSLError``：DSL 解析/执行错误。

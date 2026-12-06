@@ -3,4 +3,6 @@
 .idea
 __pycache__
 simple_project/case_log
-simple_project/report
+simple_project/report/*
+!simple_project/report/.gitkeep
+debug.log

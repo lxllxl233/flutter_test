@@ -111,7 +111,7 @@ def frame_keyword(func=None, *, name: str | None = None,
 
 
 def frame_fixure(func=None, *, name: str | None = None,
-                 scope: str = 'function'):
+                 scope: str = 'function', auto_use: bool = False):
     """前后置（夹具）装饰器，产出一个 pytest fixture。
 
     支持两种写法::
@@ -124,6 +124,8 @@ def frame_fixure(func=None, *, name: str | None = None,
 
     :param name: DSL / pytest 里使用的名称，默认用函数名（支持中文）。
     :param scope: pytest fixture 作用域，默认 function。
+    :param auto_use: 是否自动生效，默认 False；为 True 时用例不用在
+                     ``前后置`` 里绑定也会自动执行（pytest autouse）。
     """
     if isinstance(func, str) and name is None:
         name, func = func, None
@@ -136,7 +138,9 @@ def frame_fixure(func=None, *, name: str | None = None,
         _FIXTURES[reg_name] = spec
         setattr(fn, '__dsl_fixture__', spec)
         # 同时注册成 pytest fixture，conftest 里声明后按目录层级生效
-        return pytest.fixture(scope=scope, name=reg_name)(fn)
+        return pytest.fixture(
+            scope=scope, name=reg_name, autouse=auto_use
+        )(fn)
 
     if func is not None:
         return decorate(func)

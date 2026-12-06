@@ -53,8 +53,8 @@ def _load_libraries() -> None:
 def _library_modules() -> list[str]:
     """确定要导入的关键字/夹具库模块。
 
-    优先读项目配置 ``DSL_LIB_MODULES``；没配置时自动导入
-    ``<PROJECT_NAME>/case_lib`` 下的所有模块。
+    优先读项目配置 ``DSL_LIB_MODULES``；没配置时递归导入
+    ``<PROJECT_NAME>/case_lib`` 下的所有模块，支持按业务嵌套子目录。
     """
     try:
         from frame.core.frame_config import ConfigManager
@@ -80,11 +80,14 @@ def _library_modules() -> list[str]:
     lib_dir = root / project / 'case_lib'
     if not lib_dir.is_dir():
         return []
-    return [
-        f'{project}.case_lib.{file.stem}'
-        for file in sorted(lib_dir.glob('*.py'))
-        if not file.name.startswith('_')
-    ]
+
+    modules: list[str] = []
+    for file in sorted(lib_dir.rglob('*.py')):
+        relative = file.relative_to(lib_dir).with_suffix('')
+        if any(part.startswith('_') for part in relative.parts):
+            continue
+        modules.append('.'.join((project, 'case_lib', *relative.parts)))
+    return modules
 
 
 class DSLFile(pytest.File):

@@ -13,8 +13,8 @@ pytest_plugins = ['frame.core.dsl.plugin']
 items_by_nodeid = {}
 
 # 说明：本文件只放 pytest 钩子，夹具统一放在 simple_project/cases 下：
-#   全局夹具 -> simple_project/cases/conftest.py
-#   特性夹具 -> simple_project/cases/<特性目录>/conftest.py
+#   公共夹具 -> simple_project/cases/conftest.py
+#   模块/子模块夹具 -> simple_project/cases/<模块>[/<子模块>]/conftest.py
 
 
 @pytest.hookimpl
