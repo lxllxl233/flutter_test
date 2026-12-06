@@ -1,204 +1,200 @@
 # flutter_test
-README 图片解析异常可以查看 ： https://gitee.com/lxl-plus/flutter_test
-## 框架简介
-框架目标用户是测开和TSE
 
-对于测开：
-- 框架要足够简单，任何测开半小时内上手；
-- 可切换测试床和选择不同的测试任务集，方便应对不同的需求；
-- 可视化，降低调试成本；
-- 可拓展，适应项目需要；
-- 耦合性低，框架目录结构分明，对项目代码的改动不会影响框架功能；
-- 提供多样的工具，避免过多重复造轮子；
-- 用例管理；
-- 自动化资产管理，例如关键字；
-- 简化分析，使用ai提升分析效率【实验中】；
+一个面向测开与 TSE 的 DSL 自动化测试框架：用接近自然语言的 `.dsl` 文件编排用例，用普通 Python 函数沉淀关键字，用 pytest 执行，用 Allure 查看结果，再用桌面客户端完成用例选择、构建和报告交付。
 
-对于TSE：
-- 可以选择用例构建，应对项目需要；
-- 使用简单，不涉及自动化知识；
-- 界面友好，可查看构建进度；
+> 项目名沿用仓库名 `flutter_test`，和 Flutter 跨端 UI 框架无关。
 
-## 当前开发进度
-- [x] 用例基本运行 
-- [x] 测试任务编排
-- [x] 测试床编排
-- [x] 基本可视化【桌面客户端：语义化资源树、用例勾选构建、环境/测试计划/报告管理】
-- [x] 测试报告，目前由allure生成，依赖allure
-- [x] DSL 用例（`.dsl` 文本用例自动转成 pytest 用例运行）
-- [ ] ai分析测试用例【实验中】
-- [ ] 用例管理系统【包括测试用例、关键字、测试任务、测试床、构建下发、构建进度查看】
+## 目录
 
-## 快速开始
-项目开发使用 python 3.10。
+- [适合什么场景](#适合什么场景)
+- [核心概念](#核心概念)
+- [快速开始](#快速开始)
+- [桌面客户端](#桌面客户端)
+- [项目结构](#项目结构)
+- [编写 DSL 用例](#编写-dsl-用例)
+- [编写关键字](#编写关键字)
+- [编写前后置](#编写前后置)
+- [测试计划与环境](#测试计划与环境)
+- [运行与报告](#运行与报告)
+- [示例项目](#示例项目)
+- [开发约定](#开发约定)
+- [常见问题](#常见问题)
+- [更多文档](#更多文档)
 
-框架本体依赖：
+## 适合什么场景
 
-```bash
-pip install -r requirements.txt
+- 业务用例需要让不熟悉 pytest 的同学也能读懂、修改和执行；
+- 希望把接口调用、页面操作、数据构造封装成可复用的关键字；
+- 希望前后置跟着业务目录走，而不是散落在每个用例文件里；
+- 需要按测试计划或勾选用例只跑一部分范围；
+- 需要本地实时看构建日志，并把 Allure 报告交给团队查看。
+
+当前版本聚焦**本地执行 + 本地桌面管理**，不包含服务端用例管理、远程任务下发和 AI 分析。
+
+## 核心概念
+
+| 概念 | 默认位置 | 说明 |
+| --- | --- | --- |
+| 用例 | `simple_project/cases/**/*.dsl` | 用 DSL 描述步骤、输出和断言，pytest 自动收集 |
+| 关键字 | `simple_project/case_lib/**/*.py` | 普通 Python 函数，通过 `@frame_keyword` 暴露给 DSL |
+| 前后置 | `simple_project/cases/**/conftest.py` | pytest fixture，按所在目录层级生效 |
+| 环境 | `simple_project/config/*.json` | 测试床配置，客户端显示 `env_name` |
+| 测试计划 | `simple_project/task/**/*.json` | 一组用例 id，客户端显示 `plan_name` |
+| 报告 | `simple_project/report/<时间戳>/` | Allure 原始结果，可生成 HTML 报告 |
+| 日志 | `simple_project/case_log/<时间戳>.log` | 框架统一日志，按次运行生成 |
+
+一条 DSL 用例从文件到执行的链路：
+
+```text
+.dsl 文件
+   │  parser
+   ▼
+CaseDef ── compiler ──▶ pytest 用例 ── runtime ──▶ 关键字 / 前后置
+   │                         │
+   └── case_info 标记 ───────┴──▶ 日志 / Allure / pytest 结果
 ```
 
-运行测试任务：
+因此 `.dsl` 用例和普通 pytest 用例共享同一套收集、标记、日志和报告体系，`-m` 过滤和测试计划也都能直接复用。
+
+## 快速开始
+
+要求 Python 3.10，在仓库根目录执行：
 
 ```bash
+python -m venv .venv
+```
+
+激活虚拟环境：
+
+```bash
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+
+# Windows CMD
+.venv\Scripts\activate.bat
+
+# macOS / Linux
+source .venv/bin/activate
+```
+
+安装依赖并运行默认测试计划：
+
+```bash
+python -m pip install -r requirements.txt
 python main.py
 ```
 
-### 桌面客户端
+默认配置会读取 `simple_project/task/demo_task.json` 和 `simple_project/config/test_bed_01.json`，运行示例项目中的 7 条 DSL 用例。运行结束后可以在终端看到 pytest 结果，原始结果和日志分别位于：
 
-`flutter_test_client` 是独立的 PySide6 桌面端，用来浏览项目、勾选用例/测试计划、管理环境与关键字、生成 Allure 报告和构建调试。它自己管理依赖：
+```text
+simple_project/report/<时间戳>/
+simple_project/case_log/<时间戳>.log
+```
+
+生成 Allure HTML 报告需要本机安装 Allure CLI（Python 依赖中已经包含 `allure-pytest`）：
+
+```bash
+allure --version
+```
+
+如果没有安装，可以先只查看 pytest 结果和原始 Allure 文件；安装后执行：
+
+```bash
+allure generate simple_project/report/<时间戳> -o simple_project/report/<时间戳>/report --clean
+allure open simple_project/report/<时间戳>/report
+```
+
+> 必须在仓库根目录执行 `python main.py`。如果进入 `simple_project` 再执行，会找不到根目录的 `main.py`。
+
+## 桌面客户端
+
+`flutter_test_client` 是一个独立的 PySide6 桌面客户端，用于浏览项目、管理资源、勾选用例、执行构建和查看报告。它有自己的依赖，不依赖根目录的 Web 服务。
 
 ```bash
 cd flutter_test_client
-pip install -r requirements.txt
-python main.py
+python -m pip install -r requirements.txt
+python main.py --project ../simple_project
 ```
 
-启动后选择项目目录（例如 `simple_project`），即可在左侧语义化资源树中切换关键字、用例、环境、测试计划和报告；在用例列表勾选用例后构建选中用例，或点选用例/测试计划构建当前范围。客户端说明见 [flutter_test_client/README.md](flutter_test_client/README.md)。
+启动后也可以不传 `--project`，在项目选择窗口中选择 `simple_project`。
 
 ![桌面客户端](./img/客户端预览.png)
 
-## 常用功能
-### 目录结构说明
-总目录结构
-![img.png](./img/项目目录结构.png)
-框架目录
-![img.png](./img/框架目录.png)
-项目目录
-![img.png](./img/测试项目目录.png)
-### 用例编写
-一个用例的基本结构如下，需要注意的是 case_tags 里要包含用例 case_id 里的用例id
+主要能力：
 
-框架通过FrameBean获取日志服务（自定义的服务也可以通过该类获取）。用例、关键字、前后置里统一用框架 logger 输出，不要用 print：
+- 左侧资源树按「关键字 / 用例 / 环境 / 测试计划 / 报告」组织项目，目录带展开/收起状态；
+- 用例目录以表格展示，支持勾选本页用例、点选当前行和分页；
+- 只有存在构建目标时才允许构建：勾选用例、当前用例或测试计划；
+- 顶部环境下拉框读取 `config/**/*.json` 的 `env_name`，构建时把环境传给框架；
+- 构建前自动设置 `FRAME_PROJECT_NAME`、`FRAME_PROJECT_ROOT`、`FRAME_TEST_BED`、`FRAME_CASE_IDS` 或 `FRAME_TASK`；
+- 选中测试计划后直接构建该计划，不需要手动输入用例 id；
+- 报告目录可对某次构建执行 `allure generate`，右侧展示结果摘要，完整 HTML 通过系统浏览器打开；
+- 底部构建窗口显示命令行、工作目录、实时日志、退出码和 pytest 统计。
 
-```python
-from frame.core.frame_log import get_logger
-logger = get_logger()
-```
+客户端的完整操作说明、快捷键和目录结构见 [flutter_test_client/README.md](flutter_test_client/README.md)。
 
-步骤与断言使用框架提供的组件
-```python
-from frame.core.frame_bean import FrameBean
-from frame.core.frame_visualization import frame
-from frame.utils.common_utils import frame_case, AssertUtil
-logger = FrameBean.get_service('logger')
-class TestFrame:
-    @frame_case(
-        case_id=["TC001"],
-        case_name="用例 1",
-        case_tags=["TC001", "标签1", "标签2"],
-        case_author="long"
-    )
-    def test_logger_1(self):
-        with frame.step('1步骤 1'):
-            logger.info('日志1')
-            AssertUtil.assert_equal(expr=(1 == 1 ), success_msg='验证成功', fail_msg='验证失败')
-        with frame.step('1步骤 2'):
-            logger.info('日志2')
-```
-### 前后置编写（fixture + yield）
-用例的前后置统一写成 fixture，并且都放在 `cases` 目录下，按目录层级分成公共、模块、子模块三级（示例项目是电商交易场景：用户登录 → 加购物车 → 下单 → 支付 → 退款）：
+## 项目结构
 
 ```text
-simple_project/
-├── cases/
-│   ├── conftest.py              # 公共前后置：cases 下所有用例可用
-│   ├── user/
-│   │   ├── conftest.py          # 用户模块前后置
-│   │   └── login.dsl
-│   └── trade/
-│       ├── conftest.py          # 交易模块前后置
-│       ├── order/
-│       │   ├── conftest.py      # 订单子模块前后置
-│       │   └── create_order.dsl
-│       └── payment/
-│           ├── conftest.py      # 支付子模块前后置
-│           └── pay_order.dsl
-└── case_lib/                    # 关键字库，按业务模块分目录
+flutter_test/
+├── frame/                          # 框架本体
+│   ├── core/
+│   │   ├── dsl/
+│   │   │   ├── parser.py           # .dsl -> CaseDef
+│   │   │   ├── compiler.py         # CaseDef -> pytest 用例
+│   │   │   ├── runtime.py          # 前后置、步骤、输出、断言执行
+│   │   │   ├── plugin.py           # pytest 收集 .dsl 文件的插件
+│   │   │   ├── registry.py         # 关键字 / 夹具注册
+│   │   │   ├── nodes.py            # DSL 中间表示
+│   │   │   └── errors.py           # 带文件行号的 DSL 异常
+│   │   ├── frame_application.py    # 启动、选择计划、运行 pytest、生成报告
+│   │   ├── frame_config.py         # 配置加载与覆盖
+│   │   ├── frame_log.py            # 框架 logger
+│   │   └── frame_bean.py           # 简单服务容器
+│   └── utils/
+│       ├── common_utils.py         # frame_case、retry、AssertUtil
+│       └── http_utils.py           # HTTP 请求工具
+│
+├── simple_project/                 # 可直接运行的示例项目
+│   ├── cases/                      # DSL 用例 + 目录级 conftest.py
+│   │   ├── user/
+│   │   ├── trade/order/
+│   │   └── trade/payment/
+│   ├── case_lib/                   # 关键字库
+│   │   ├── common/                 # 假后端、上下文、通用关键字
+│   │   ├── user/
+│   │   ├── product/
+│   │   └── trade/
+│   ├── config/                     # 测试床 JSON
+│   ├── task/                       # 测试计划 JSON
+│   ├── report/                     # Allure 结果（内容默认不入库）
+│   └── case_log/                   # 运行日志（默认不入库）
+│
+├── flutter_test_client/            # PySide6 桌面客户端
+├── img/                            # 项目截图
+├── conftest.py                     # pytest 钩子 + DSL 插件注册
+├── project_config.py               # 项目级默认配置
+├── self_conf.json                  # 本地覆盖配置
+├── pytest.ini
+├── main.py                         # 框架入口
+└── requirements.txt
 ```
 
-- 公共前后置：放在 `cases/conftest.py`，放多个模块共用的资源，例如测试上下文、登录客户端
-- 模块前后置：放在 `cases/<模块>/conftest.py`，只服务该模块，例如用户凭据、交易用户、待支付订单
-- 子模块前后置：放在更深一层的 `cases/<模块>/<子模块>/conftest.py`，只服务该子模块，例如订单核对数据、已支付订单
-- 根目录 `conftest.py` 只放 pytest 钩子，不放夹具
+`simple_project` 既是一个电商交易示例，也是新增项目的模板。新增项目时复制这套目录结构，并调整 `project_config.py` 中的 `PROJECT_NAME`、`TASK` 和 `TEST_BED` 即可。
 
-`yield` 是前后置的分界线：yield 之前是前置，yield 出的对象由同名参数注入给用例或其它夹具，yield 之后是后置（用例失败也会执行）。
+## 编写 DSL 用例
 
-公共前后置示例（`cases/conftest.py`），`auto_use=True` 表示这条用例不用在 DSL 里绑定也会自动执行：
-
-```python
-# cases/conftest.py
-from frame.core.dsl import frame_fixure
-from frame.core.frame_log import get_logger
-from simple_project.case_lib.common.context import reset_context
-
-logger = get_logger()
-
-
-@frame_fixure(name='测试上下文', auto_use=True)
-def test_context():
-    context = reset_context()
-    logger.info('前置：初始化测试上下文（内存后端 + 种子数据）')
-    yield context
-    logger.info('后置：销毁测试上下文')
-```
-
-模块前后置示例（`cases/trade/conftest.py`），夹具之间可以像 pytest fixture 一样互相依赖：
-
-```python
-# cases/trade/conftest.py
-from frame.core.dsl import frame_fixure
-from frame.core.frame_log import get_logger
-from simple_project.case_lib.common.context import get_context
-
-logger = get_logger()
-
-
-@frame_fixure(name='待支付订单')
-def pending_order(交易用户, 购物车商品):
-    backend = get_context().backend
-    for item in 购物车商品:
-        backend.add_to_cart(交易用户['token'], item['sku'], item['quantity'])
-    order = backend.create_order(交易用户['token'], remark='模块夹具预置订单')
-    logger.info(f"前置：预置待支付订单 {order['order_id']}")
-    yield {**交易用户, 'order': order, 'products': 购物车商品}
-    logger.info('后置：释放待支付订单')
-```
-
-`frame_fixure` 的参数：
-
-| 参数 | 默认值 | 说明 |
-| --- | --- | --- |
-| `name` | 函数名 | DSL / pytest 里使用的夹具名，支持中文 |
-| `scope` | `function` | pytest fixture 作用域 |
-| `auto_use` | `False` | 为 `True` 时自动生效，用例不用在 `前后置` 里绑定 |
-
-> 目录层级就是可见范围：`trade/order` 下的用例能用 `cases/conftest.py`、`cases/trade/conftest.py`、`cases/trade/order/conftest.py` 的夹具，但用不到 `user/` 或 `payment/` 下的夹具。
-
-`scope` 对照表：
-
-| 原来的写法 | 现在的写法 |
-| --- | --- |
-| `setup_method` / `teardown_method` | 普通 fixture（`scope="function"`，默认值） |
-| `setup_class` / `teardown_class` | `scope="class"` 的 fixture |
-| `setup_module` / `teardown_module` | `scope="module"` 的 fixture |
-| `setup_function` / `teardown_function` | 模块级普通 fixture（默认 function 作用域） |
-| 用标记位（如 `already_do`）实现"只初始化一次" | 直接给 fixture 设置对应 `scope`，无需标记位 |
-
-> pytest 原生不支持 unittest 的 `setUp` / `tearDown`，需要前后置时一律改用 fixture + yield。
-
-### DSL 用例编写
-除了 Python 用例，也可以用 DSL 文本写用例。把 `.dsl` 文件放在 `cases` 目录下，pytest 会自动把它转换成 pytest 用例执行，`-m` 过滤、allure 报告、框架日志和钩子都和普通用例一致。
+一个 `.dsl` 文件可以包含一条或多条用例：
 
 ```text
-# 文件：simple_project/cases/user/login.dsl
+# simple_project/cases/user/login.dsl
 用例.基本信息(
     用例id=["TC101"],
     用例名称="用户登录成功",
     用例标签=["user", "login", "smoke"],
     用例作者="lxl",
 ).前后置(
-    凭据=用户凭据,              # 来自 cases/user/conftest.py
+    凭据=用户凭据,
 ).步骤(
     "使用正确的用户名和密码登录",
     token=登录(用户名=凭据["username"], 密码=凭据["password"]),
@@ -212,62 +208,57 @@ def pending_order(交易用户, 购物车商品):
 )
 ```
 
-写法说明：
+### 三个段落
 
-- `用例id` 必填；`用例标签` 会自动补上所有用例id，方便任务文件按 id 过滤；
-- `前后置` 把夹具绑定到 DSL 变量，步骤里用 `{变量}` 或表达式引用；`auto_use=True` 的夹具不用绑定；
-- `步骤` 的第一个字符串是步骤描述，之后 `名称=表达式` 是赋值，裸表达式一般是关键字调用、`输出`、`断言`；
-- 表达式就是 Python 表达式，可以用前面步骤的变量、夹具返回值，也支持下标、方法调用和 lambda；
-- 参数之间逗号、换行都行，中文全角标点会自动转半角，支持 `#` 注释。
+| 段落 | 是否必填 | 作用 |
+| --- | --- | --- |
+| `.基本信息(...)` | 必填，放在最前面 | 用例 id、名称、标签、作者 |
+| `.前后置(...)` | 可选 | 把夹具绑定为当前用例的变量 |
+| `.步骤(...)` | 至少一个 | 编排关键字调用、输出和断言 |
 
-前后置按目录层级放置，放的位置决定作用范围：
+基本信息字段支持中文和英文别名：
+
+- `用例id` / `case_id`：字符串或字符串列表，必填；用例 id 会自动补进标签；
+- `用例名称` / `case_name`：不填时默认使用第一个用例 id；
+- `用例标签` / `case_tags`：标签列表，会同时成为 pytest marker 和 Allure 标签；
+- `用例作者` / `case_author`：可选，写入 Allure。
+
+段落名也支持 `base_info`、`fixture`、`fixure`、`step` 等英文写法；参数之间可以用逗号或换行分隔，`#` 开头的内容是注释，中文全角标点会自动转成半角（字符串内部保持原样）。
+
+### 步骤里的变量和表达式
+
+- `变量=关键字(...)`：调用关键字并把返回值保存到变量，后续步骤可以直接使用；
+- `输出("...{变量}...")`：按当前上下文格式化并写入框架日志；
+- `断言(表达式, 成功提示="...", 失败提示="...")`：表达式为真时通过，否则抛出断言失败；
+- 步骤的第一个字符串是步骤描述，也可以显式写成 `描述="..."`；
+- 关键字参数名使用 DSL 中的中文名，映射关系由关键字的 `params` 决定；
+- DSL 只负责编排，不要在 DSL 里写复杂数据构造，放到关键字或夹具里。
+
+### 等待与重试
+
+关键字默认开启重试。需要等待时，在关键字调用中增加：
 
 ```text
-simple_project/cases/
-├── conftest.py              # 公共前后置：所有 DSL 用例可用（测试上下文）
-├── user/
-│   ├── conftest.py          # 用户模块：用户凭据、已登录用户
-│   └── login.dsl
-└── trade/
-    ├── conftest.py          # 交易模块：交易用户、购物车商品、待支付订单
-    ├── order/
-    │   ├── conftest.py      # 订单子模块：订单核对数据
-    │   └── create_order.dsl
-    └── payment/
-        ├── conftest.py      # 支付子模块：已支付订单
-        └── pay_order.dsl
+order=查询订单(
+    令牌=token,
+    订单号=order_id,
+    等待次数=3,
+    等待间隔=1,
+    等待条件=lambda result: result["status"] == "PAID",
+)
 ```
 
-- 公共前后置：写在 `cases/conftest.py`；
-- 模块/子模块前后置：写在对应目录的 `conftest.py`，其它目录引用不到，天然隔离；
-- 三者都用 `@frame_fixure` 声明，它同时是 pytest fixture，yield 之前是前置、yield 之后是后置；
-- 夹具可以调用 `case_lib` 里的普通 Python 模块来造数据，示例里订单夹具会组合交易用户、购物车商品并预置订单。
+| DSL 参数 | 对应重试参数 | 说明 |
+| --- | --- | --- |
+| `等待次数` | `r_retry_count` | 重试次数，默认 0，不重试 |
+| `等待间隔` | `r_wait_time` | 每次重试间隔，单位秒 |
+| `等待条件` | `r_expr` | 接收返回值的校验函数，不满足时触发重试 |
 
-```python
-# cases/user/conftest.py：用户模块前后置
-from frame.core.dsl import frame_fixure
-from frame.core.frame_log import get_logger
-from simple_project.case_lib.common.context import get_context
+如果关键字声明的 `is_retry=False`，使用这些等待参数会直接报错，避免误以为在重试。
 
-logger = get_logger()
+## 编写关键字
 
-
-@frame_fixure(name='用户凭据')
-def user_credentials(测试上下文):
-    account = 测试上下文.backend.get_account('alice')
-    logger.info(f"前置：准备用户凭据 {account['username']}")
-    yield account
-    logger.info('后置：清理用户凭据')
-
-
-@frame_fixure(name='已登录用户')
-def logged_in_user(用户凭据):
-    backend = get_context().backend
-    token = backend.login(用户凭据['username'], 用户凭据['password'])
-    yield {'token': token, 'user': backend.get_user(token)}
-```
-
-关键字放在 `case_lib` 目录下，按业务模块继续嵌套子目录；该目录下的模块会被递归导入完成注册，代码仍然是普通 Python 函数，用 `@frame_keyword` 映射名称与参数：
+关键字仍然是普通 Python 函数，放在 `simple_project/case_lib` 下，用 `@frame_keyword` 注册：
 
 ```python
 # simple_project/case_lib/user/keywords.py
@@ -279,90 +270,305 @@ from ..common.context import get_context
 logger = get_logger()
 
 
-@frame_keyword(name='登录', params={'用户名': 'username', '密码': 'password'})
+@frame_keyword(
+    name='登录',
+    params={'用户名': 'username', '密码': 'password'},
+)
 def login(username, password):
     token = get_context().backend.login(username, password)
     logger.info(f'用户登录成功：{username}')
     return token
 ```
 
-`case_lib` 的目录层级可以按业务继续拆分，例如：
+规则：
 
-```text
-simple_project/case_lib/
-├── common/                  # 通用关键字、种子数据、假后端、测试上下文
-│   ├── backend.py
-│   ├── context.py
-│   ├── data.py
-│   └── keywords.py
-├── user/keywords.py         # 登录、查询用户信息
-├── product/keywords.py      # 查询商品、加购物车
-└── trade/
-    ├── order/keywords.py    # 创建、取消、查询订单
-    └── payment/keywords.py  # 支付、退款
-```
+- 默认递归导入 `<PROJECT_NAME>/case_lib` 下的所有 Python 模块，支持按业务嵌套子目录；
+- `name` 是 DSL 中使用的名字；`params` 把 DSL 参数名映射到 Python 形参名；
+- 没有在 `params` 中映射的参数按同名处理；
+- 未传且没有默认值的参数会在调用前报错，不会把错误拖到业务代码里；
+- `is_retry=True` 是默认值，关键字自动获得重试能力；
+- 需要在关键字里同时记录前置信息时，统一使用框架 logger，不要使用 `print`。
 
-参数规则：
+如果项目需要限制导入范围，可以在 `project_config.py` 或 `self_conf.json` 中设置 `DSL_LIB_MODULES`，显式列出要加载的模块。
 
-- `params` 把 DSL 参数名映射到 Python 形参名，没在映射里的参数按同名处理；
-- DSL 没传的参数按原函数默认值处理，例如 `创建订单(令牌=token)` 不传 `备注` 时使用 `''`；
-- 原函数没有默认值的参数如果 DSL 没传，会在调用前直接报错，例如 `登录(用户名="alice")` 报 `missing a required argument: 'password'`；
-- 关键字默认 `is_retry=True`，自动套框架的 `retry` 装饰器。
+## 编写前后置
 
-重试关键字可以在 DSL 里用中文参数触发重试，它们会映射到框架 `retry` 装饰器的参数：
+前后置统一写成 pytest fixture，放在 `cases` 目录下按层级组织：
 
-| DSL 参数 | retry 参数 | 说明 |
-| --- | --- | --- |
-| `等待次数` | `r_retry_count` | 重试次数 |
-| `等待间隔` | `r_wait_time` | 每次重试的等待秒数 |
-| `等待条件` | `r_expr` | 返回值满足该表达式才算成功 |
-
-DSL 核心代码在 `frame/core/dsl` 下：`parser.py` 解析 DSL，`registry.py` 提供 `frame_keyword` / `frame_fixure`，`runtime.py` 执行用例，`compiler.py` 把用例包装成 pytest 用例，`plugin.py` 负责收集 `.dsl` 文件。
-
-想运行 DSL 用例，在任务文件的 `case_ids` 里加上对应用例 id 即可，或者直接用 `-m` 过滤。
-### 测试床添加
-可以在项目目录下面建测试床，json文件可以随需要填写
-![img.png](./img/测试床.png)
-测试床添加后可以配置当前项目使用该测试床
-![img.png](./img/测试床引用.png)
-可以在测试用例或者项目中使用下面的代码随时获取测试床配置的值，例如，获取刚刚配置的remote_ip的值
 ```python
-from frame.core.frame_config import ConfigManager
-remote_ip = ConfigManager.get('remote_ip')
+# simple_project/cases/user/conftest.py
+from frame.core.dsl import frame_fixure
+from frame.core.frame_log import get_logger
+
+logger = get_logger()
+
+
+@frame_fixure(name='用户凭据')
+def user_credentials(测试上下文):
+    account = 测试上下文.backend.get_account('alice')
+    logger.info(f"前置：准备用户凭据 {account['username']}")
+    yield account
+    logger.info('后置：清理用户凭据')
 ```
-### 测试任务管理
-在项目目录下的task目录新建任务文件，这里的id对应用例标签（`用例标签`）里填写的用例id
-![img.png](./img/task任务文件.png)
-配置当前项目运行该任务
-![img.png](./img/run该任务.png)
-配置完成后执行main.py即可运行指定任务
-### 动态自定义配置
-在main.py同级下创建self_conf.json即可动态修改配置
 
-frame_conf 里面填框架配置的键值对
+> 装饰器名是 `frame_fixure`（框架历史拼写，保持兼容），不是 `fixture`。
 
-user_conf 里面填测试床的键值对
+夹具层级：
 
-填写后会这里的配置会在运行时覆盖原有的框架以及测试床配置
+| 位置 | 作用范围 | 示例 |
+| --- | --- | --- |
+| `cases/conftest.py` | 所有用例 | 测试上下文，`auto_use=True` |
+| `cases/<模块>/conftest.py` | 该模块及其子目录 | 用户凭据、交易用户、待支付订单 |
+| `cases/<模块>/<子模块>/conftest.py` | 该子模块 | 订单核对数据、已支付订单 |
+
+约定：
+
+- `yield` 之前是前置，`yield` 出的对象会注入给 DSL 中通过 `变量=夹具名` 绑定的变量；`yield` 之后是后置，用例失败也会执行；
+- `auto_use=True` 的夹具不需要在 DSL 的 `.前后置(...)` 中绑定，pytest 会自动执行；
+- 夹具函数的参数名要和依赖的夹具名一致（支持中文），例如 `def paid_order(待支付订单)`；
+- 根目录 `conftest.py` 只放 pytest 钩子和 DSL 插件注册，不放业务夹具；
+- 新模块要使用独立夹具时，把 `conftest.py` 放到对应目录，不要把所有夹具堆在根目录。
+
+## 测试计划与环境
+
+### 测试计划
+
+`task` 下的 JSON 描述一组要执行的用例：
+
 ```json
 {
-  "user_conf": {},
-  "frame_conf": {}
+  "plan_name": "冒烟测试计划",
+  "case_ids": ["TC101", "TC201", "TC301"]
 }
 ```
-### allure报告生成（暂用allure生成报告）
-生成报告需要你的机器安装allure,
-运行框架时会打印报告的位置
-![img.png](./img/报告位置.png)
-运行后可以到该位置查看报告，默认只生成allure文件，需要自己执行命令生成报告（考虑默认是调试的情况）
-![img.png](./img/allure文件.png)
-执行以下命令生成报告
-```bash
-allure generate simple_project\report\2025_03_01_21_10_50 -o simple_project\report\2025_03_01_21_10_50\report --clean
+
+- `case_ids`：框架实际使用的用例 id 列表；每个 id 都会被 `frame_case` 注册成 pytest marker；
+- `plan_name`：桌面客户端展示用的名称，框架执行时不依赖它；
+- 计划文件路径相对于 `task` 目录，不带 `.json` 后缀。例如 `TASK='trade/order_plan'` 对应 `task/trade/order_plan.json`。
+
+一个用例文件里有多个用例时，只要 `case_ids` 中包含其中某个 id，就只会执行对应用例。
+
+### 环境
+
+`config` 下的每个 JSON 是一个测试床：
+
+```json
+{
+  "env_name": "测试环境01",
+  "remote_ip": "127.0.0.1",
+  "user_list": [1, 2, 3, 4]
+}
 ```
-可以看到标签作者和执行信息
-![img.png](./img/report.png)
-可以修改这个值在运行完成后自动生成报告
-![img.png](./img/config报告生成.png)
-配置后再运行即可自动生成报告
-![img.png](./img/自动生成报告.png)
+
+- `env_name`：桌面客户端展示用的名称，框架执行时不依赖它；
+- 其余键由关键字或夹具按需读取，例如：
+
+```python
+from frame.core.frame_config import ConfigManager
+
+host = ConfigManager.get('remote_ip')
+```
+
+- `TEST_BED='test_bed_01'` 对应 `config/test_bed_01.json`；测试床文件可以放在 `config` 的子目录中，用相对路径引用。
+
+### 切换当前计划与环境
+
+直接修改 `project_config.py`：
+
+```python
+CONFIG_DICT['TASK'] = 'smoke_plan'
+CONFIG_DICT['TEST_BED'] = 'test_bed_02'
+```
+
+或者不改代码，用环境变量覆盖：
+
+```powershell
+# Windows PowerShell
+$env:FRAME_TASK = 'trade/order_plan'
+$env:FRAME_TEST_BED = 'test_bed_02'
+python main.py
+```
+
+```bash
+# macOS / Linux
+FRAME_TASK=trade/order_plan FRAME_TEST_BED=test_bed_02 python main.py
+```
+
+### 配置覆盖
+
+配置按以下层次生效：
+
+1. `project_config.py` 中的 `CONFIG_DICT`：项目默认值；
+2. `self_conf.json`：本地覆盖，适合放个人环境，不要提交敏感信息；
+3. 客户端或 CI 设置的环境变量：覆盖项目、测试床、计划和本次用例范围。
+
+`self_conf.json` 的格式：
+
+```json
+{
+  "frame_conf": {
+    "TASK": "smoke_plan",
+    "AUTO_CREATE_ALLURE_REPORT": true
+  },
+  "user_conf": {
+    "remote_ip": "10.0.0.12"
+  }
+}
+```
+
+`frame_conf` 覆盖框架配置，`user_conf` 覆盖当前测试床的键值。客户端会自动设置以下变量：
+
+| 环境变量 | 含义 |
+| --- | --- |
+| `FRAME_PROJECT_NAME` | 项目目录名，例如 `simple_project` |
+| `FRAME_PROJECT_ROOT` | 项目所在目录 |
+| `FRAME_TEST_BED` | 环境文件相对 `config` 的路径，不带 `.json` |
+| `FRAME_TASK` | 计划文件相对 `task` 的路径，不带 `.json` |
+| `FRAME_CASE_IDS` | 逗号分隔的用例 id；设置后跳过计划文件，只运行这些用例 |
+
+## 运行与报告
+
+### 运行
+
+```bash
+python main.py
+```
+
+执行流程：
+
+1. 加载 `project_config.py`、`self_conf.json` 和环境变量；
+2. 如果设置了 `FRAME_CASE_IDS`，使用这些 id；否则读取 `TASK` 对应的计划文件；
+3. pytest 收集 `.dsl` 和普通 pytest 用例，按用例 id / 标签过滤；
+4. DSL runtime 依次执行前后置、步骤、关键字、输出和断言；
+5. 结果写入本次运行的 Allure 目录，日志写入 `case_log`。
+
+调试单条用例时，用 `FRAME_CASE_IDS` 限定本次范围，仍然通过框架入口执行：
+
+```powershell
+# Windows PowerShell
+$env:FRAME_CASE_IDS = 'TC201'
+python main.py
+```
+
+```bash
+# macOS / Linux
+FRAME_CASE_IDS=TC201 python main.py
+```
+
+这样 logger、配置、Allure 输出和报告目录都由 `FrameApplication` 正常初始化。不要绕过 `main.py` 直接执行 `pytest simple_project/cases`，根目录 `conftest.py` 依赖框架启动阶段完成的服务初始化。
+
+### Allure 报告
+
+每次运行会创建独立目录：
+
+```text
+simple_project/report/2026_01_01_12_00_00/
+├── *-result.json
+├── *-container.json
+└── report/
+    └── index.html          # 开启自动生成后出现
+```
+
+手动生成并打开：
+
+```bash
+allure generate simple_project/report/<时间戳> -o simple_project/report/<时间戳>/report --clean
+allure open simple_project/report/<时间戳>/report
+```
+
+如果希望运行结束后自动生成，把 `AUTO_CREATE_ALLURE_REPORT` 设为 `True`：
+
+```python
+# project_config.py
+CONFIG_DICT['AUTO_CREATE_ALLURE_REPORT'] = True
+```
+
+或在 `self_conf.json` 的 `frame_conf` 中覆盖。自动生成依赖 `allure` 命令在 `PATH` 中可用；没有安装 CLI 时，pytest 仍会正常执行，只是没有 HTML 报告。
+
+报告目录和日志目录默认被 `.gitignore` 忽略，只保留 `simple_project/report/.gitkeep`。
+
+## 示例项目
+
+`simple_project` 模拟一条电商交易链路，使用内存假后端，不依赖外部服务：
+
+| 模块 | 用例 id | 场景 |
+| --- | --- | --- |
+| 用户 | `TC101` | 用户登录成功 |
+| 用户 | `TC102` | 用户登录失败 |
+| 用户 | `TC111` | 查询用户信息 |
+| 订单 | `TC201` | 创建订单 |
+| 订单 | `TC202` | 取消待支付订单 |
+| 支付 | `TC301` | 支付待支付订单 |
+| 支付 | `TC302` | 已支付订单退款 |
+
+提供的测试计划：
+
+| 计划文件 | 展示名 | 用例数 |
+| --- | --- | --- |
+| `task/demo_task.json` | 全量回归计划 | 7 |
+| `task/smoke_plan.json` | 冒烟测试计划 | 3 |
+| `task/trade/order_plan.json` | 交易链路计划 | 4 |
+
+示例的业务数据构造、假后端和上下文在 `simple_project/case_lib/common`，用例编排在 `simple_project/cases`，可以直接作为新项目的起点。
+
+## 开发约定
+
+- Python 版本使用 3.10；
+- 业务代码、关键字、夹具统一使用框架 logger，不写 `print`；
+- DSL 只做步骤编排，复杂数据准备放到关键字或夹具；
+- 用例 id 必须唯一，标签会自动补上用例 id；
+- 用例文件使用小写蛇形命名，例如 `create_order.dsl`；
+- 模块说明放在同目录的 `README.md`；
+- 项目截图统一放在根目录 `img/`；
+- 框架目录 `frame/` 保持通用，项目特有的业务逻辑放在 `simple_project` 下。
+
+## 常见问题
+
+### 报 `ModuleNotFoundError: No module named 'frame'`
+
+在仓库根目录执行命令，或把仓库根目录加入 `PYTHONPATH`。不要只进入 `simple_project` 后运行 `python main.py`。
+
+### 运行后显示 `No tests ran`
+
+检查：
+
+- `TASK` 指向的计划文件是否存在，路径是否相对于 `task` 目录；
+- `case_ids` 是否和 DSL 里的 `用例id` 完全一致；
+- 用例标签中是否包含对应 id（DSL 解析器会自动补，但手写 `frame_case` 时需要自己填）；
+- 是否设置了 `FRAME_CASE_IDS`，导致计划文件被跳过。
+
+### 报 `未找到前后置`
+
+夹具没有被当前目录看到。检查：
+
+- 公共夹具是否放在 `cases/conftest.py`；
+- 模块夹具是否放在 `cases/<模块>/conftest.py`；
+- 子模块夹具是否放在更深的对应目录；
+- DSL 中绑定的夹具名是否和 `@frame_fixure(name=...)` 一致。
+
+### 报 `变量不存在`
+
+通常是变量在赋值前就被使用，或者赋值时变量名拼写不一致。DSL 的变量按步骤顺序生效，前一步的 `变量=...` 才能被后一步引用。
+
+### 提示找不到 `allure` 命令
+
+框架的 Python 依赖只包含 `allure-pytest`，HTML 报告还需要安装 Allure CLI。安装后确认 `allure --version` 可执行；否则先把 `AUTO_CREATE_ALLURE_REPORT` 设为 `False`，只查看 pytest 结果和原始结果文件。
+
+### 桌面客户端无法启动
+
+客户端依赖独立安装：
+
+```bash
+cd flutter_test_client
+python -m pip install -r requirements.txt
+python main.py --project ../simple_project
+```
+
+如果使用系统 Python 启动，确认 PySide6 已安装；更多说明见 [flutter_test_client/README.md](flutter_test_client/README.md)。
+
+## 更多文档
+
+- [示例项目说明](simple_project/README.md)
+- [用例目录与夹具层级](simple_project/cases/README.md)
+- [关键字库说明](simple_project/case_lib/README.md)
+- [桌面客户端说明](flutter_test_client/README.md)
