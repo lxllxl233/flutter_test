@@ -9,7 +9,7 @@ CONFIG_DICT = {
     'PROJECT_ROOT' : os.path.dirname(os.path.abspath(__file__)),
     'PROJECT_NAME' : 'simple_project',
     # 是否可视化运行
-    'IS_VIEW': True,
+    'IS_VIEW': False,
     'REMOTE_URL': 'http://localhost:8080'
 }
 CONFIG_DICT['AUTO_CREATE_ALLURE_REPORT'] = False
