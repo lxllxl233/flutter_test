@@ -83,6 +83,75 @@ class TestFrame:
         with frame.step('1步骤 2'):
             logger.info('日志2')
 ```
+### 前后置编写（fixture + yield）
+用例的前后置统一写成 fixture，并且都放在 cases 目录下，按作用范围分成两级：
+
+```text
+simple_project/
+└── cases/
+    ├── conftest.py              # 全局夹具：cases 下所有用例可用
+    └── demos/
+        ├── conftest.py          # 特性夹具：只对 demos 这个特性生效
+        └── test_frame.py
+```
+
+- 全局夹具：放在 `cases/conftest.py`，放多个特性共用的资源，例如 HTTP 客户端
+- 特性夹具：放在 `cases/<特性目录>/conftest.py`，只服务该特性的前置/后置，例如该特性的测试床配置、临时目录、登录账号
+- 根目录 `conftest.py` 只放 pytest 钩子，不放夹具
+
+`yield` 是前后置的分界线：yield 之前是前置，yield 出的对象由同名参数注入给用例，yield 之后是后置（用例失败也会执行）。
+
+全局夹具示例（`cases/conftest.py`）：
+
+```python
+import pytest
+from frame.utils.http_utils import HttpClient
+
+
+@pytest.fixture(scope='class')
+def frame_request():
+    print('前置：创建 HttpClient')
+    client = HttpClient(base_url='https://tags.growingio.com')
+    yield client
+    print('后置：关闭 HttpClient 会话')
+    client.session.close()
+```
+
+特性夹具示例（`cases/demos/conftest.py`）：
+
+```python
+import pytest
+from frame.core.frame_config import ConfigManager
+
+
+@pytest.fixture(scope='module')
+def demo_testbed():
+    print('前置：读取 demos 特性测试床配置')
+    yield {'remote_ip': ConfigManager.get('remote_ip')}
+    print('后置：清理 demos 特性环境')
+```
+
+用例通过参数名使用夹具，需要哪个就传哪个：
+
+```python
+class TestFrame:
+    @frame_case(case_id=["TC001"], case_name="用例 1", case_tags=["TC001"], case_author="long")
+    def test_logger_1(self, frame_request, demo_testbed):
+        frame_request.get('/products/xxx')
+        logger.info(demo_testbed['remote_ip'])
+```
+
+`scope` 对照表：
+
+| 原来的写法 | 现在的写法 |
+| --- | --- |
+| `setup_method` / `teardown_method` | 普通 fixture（`scope="function"`，默认值） |
+| `setup_class` / `teardown_class` | `scope="class"` 的 fixture |
+| `setup_module` / `teardown_module` | `scope="module"` 的 fixture |
+| `setup_function` / `teardown_function` | 模块级普通 fixture（默认 function 作用域） |
+| 用标记位（如 `already_do`）实现"只初始化一次" | 直接给 fixture 设置对应 `scope`，无需标记位 |
+
+> pytest 原生不支持 unittest 的 `setUp` / `tearDown`，需要前后置时一律改用 fixture + yield。
 ### 测试床添加
 可以在项目目录下面建测试床，json文件可以随需要填写
 ![img.png](./img/测试床.png)

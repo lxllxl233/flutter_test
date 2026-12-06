@@ -9,6 +9,11 @@ logger: TestLogger = FrameBean.get_service('logger')
 # 存储测试项信息的全局字典
 items_by_nodeid = {}
 
+# 说明：本文件只放 pytest 钩子，夹具统一放在 simple_project/cases 下：
+#   全局夹具 -> simple_project/cases/conftest.py
+#   特性夹具 -> simple_project/cases/<特性目录>/conftest.py
+
+
 @pytest.hookimpl
 def pytest_itemcollected(item):
     """收集测试项时存储到全局字典"""
