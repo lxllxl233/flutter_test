@@ -43,18 +43,13 @@
 | 报告 | `simple_project/report/<时间戳>/` | Allure 原始结果，可生成 HTML 报告 |
 | 日志 | `simple_project/case_log/<时间戳>.log` | 框架统一日志，按次运行生成 |
 
-一条 DSL 用例从文件到执行的链路：
+整体架构与执行链路如下：
 
-```text
-.dsl 文件
-   │  parser
-   ▼
-CaseDef ── compiler ──▶ pytest 用例 ── runtime ──▶ 关键字 / 前后置
-   │                         │
-   └── case_info 标记 ───────┴──▶ 日志 / Allure / pytest 结果
-```
+![架构与执行流程图](img/架构流程图.png)
 
-因此 `.dsl` 用例和普通 pytest 用例共享同一套收集、标记、日志和报告体系，`-m` 过滤和测试计划也都能直接复用。
+*图 1：从桌面端 / CLI / CI 入口，到 FrameApplication、pytest + DSL 插件、解析编译和 runtime，最终产出 Allure 报告、日志与构建面板输出。*
+
+`.dsl` 用例和普通 pytest 用例共享同一套收集、标记、日志和报告体系，`-m` 过滤和测试计划也都能直接复用。
 
 ## 快速开始
 
@@ -118,7 +113,9 @@ python main.py --project ../simple_project
 
 启动后也可以不传 `--project`，在项目选择窗口中选择 `simple_project`。
 
-![桌面客户端](./img/客户端预览.png)
+![用例勾选与构建](./img/客户端-用例构建.png)
+
+*图 2：在用例目录勾选多条用例后，顶部构建按钮会自动显示本次构建范围。*
 
 主要能力：
 
@@ -130,6 +127,14 @@ python main.py --project ../simple_project
 - 选中测试计划后直接构建该计划，不需要手动输入用例 id；
 - 报告目录可对某次构建执行 `allure generate`，右侧展示结果摘要，完整 HTML 通过系统浏览器打开；
 - 底部构建窗口显示命令行、工作目录、实时日志、退出码和 pytest 统计。
+
+![项目总览](img/客户端-项目总览.png)
+
+*图 3：项目总览按“用例 / 关键字 / 环境 / 测试计划 / 报告”汇总项目资产。*
+
+![测试计划与构建](img/客户端-测试计划与构建.png)
+
+*图 4：选中测试计划即可构建，底部构建窗口显示命令、实时日志和 pytest 统计。*
 
 客户端的完整操作说明、快捷键和目录结构见 [flutter_test_client/README.md](flutter_test_client/README.md)。
 
@@ -171,7 +176,7 @@ flutter_test/
 │   └── case_log/                   # 运行日志（默认不入库）
 │
 ├── flutter_test_client/            # PySide6 桌面客户端
-├── img/                            # 项目截图
+├── img/                            # 截图与流程图
 ├── conftest.py                     # pytest 钩子 + DSL 插件注册
 ├── project_config.py               # 项目级默认配置
 ├── self_conf.json                  # 本地覆盖配置
@@ -207,6 +212,10 @@ flutter_test/
     断言(user["nickname"] == "爱丽丝", 成功提示="昵称正确", 失败提示="昵称不匹配"),
 )
 ```
+
+![DSL 用例结构](img/DSL用例结构图.png)
+
+*图 5：基本信息、前后置和步骤三段式结构；一个 `.dsl` 文件可以包含多条用例。*
 
 ### 三个段落
 
@@ -465,6 +474,7 @@ FRAME_CASE_IDS=TC201 python main.py
 simple_project/report/2026_01_01_12_00_00/
 ├── *-result.json
 ├── *-container.json
+├── *-attachment.*
 └── report/
     └── index.html          # 开启自动生成后出现
 ```
@@ -484,6 +494,10 @@ CONFIG_DICT['AUTO_CREATE_ALLURE_REPORT'] = True
 ```
 
 或在 `self_conf.json` 的 `frame_conf` 中覆盖。自动生成依赖 `allure` 命令在 `PATH` 中可用；没有安装 CLI 时，pytest 仍会正常执行，只是没有 HTML 报告。
+
+![Allure 报告摘要](img/客户端-Allure报告.png)
+
+*图 6：桌面端读取 Allure 原始结果，展示总数、通过/失败和用例明细；完整 HTML 在系统浏览器打开。*
 
 报告目录和日志目录默认被 `.gitignore` 忽略，只保留 `simple_project/report/.gitkeep`。
 
@@ -519,7 +533,7 @@ CONFIG_DICT['AUTO_CREATE_ALLURE_REPORT'] = True
 - 用例 id 必须唯一，标签会自动补上用例 id；
 - 用例文件使用小写蛇形命名，例如 `create_order.dsl`；
 - 模块说明放在同目录的 `README.md`；
-- 项目截图统一放在根目录 `img/`；
+- 项目截图和示意图统一放在根目录 `img/`；
 - 框架目录 `frame/` 保持通用，项目特有的业务逻辑放在 `simple_project` 下。
 
 ## 常见问题
