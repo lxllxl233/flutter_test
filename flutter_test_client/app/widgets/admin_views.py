@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+import tempfile
 import webbrowser
 from pathlib import Path
 
@@ -918,9 +919,12 @@ class ReportDetailView(QWidget):
         opened = False
         if sys.platform == 'win32':
             # Windows 的 .html 关联有时仍指向已禁用的 IE，QDesktopServices
-            # 即使返回 True 也可能没有任何窗口。直接启动已安装的浏览器。
+            # 即使返回 True 也可能没有任何窗口。直接启动已安装的浏览器；
+            # 同时使用隔离配置目录，避免受限环境无法写入默认浏览器配置。
             for browser in _windows_browser_paths():
-                result = QProcess.startDetached(str(browser), [str(index)])
+                profile = _browser_profile_dir(browser)
+                args = _browser_arguments(browser, profile, index)
+                result = QProcess.startDetached(str(browser), args)
                 started = result[0] if isinstance(result, tuple) else bool(result)
                 if started:
                     opened = True
@@ -957,17 +961,17 @@ def _windows_browser_paths() -> list[Path]:
         os.environ.get('LOCALAPPDATA'),
     ]
     relative = [
-        ('Google', 'Chrome', 'Application', 'chrome.exe'),
         ('Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        ('Google', 'Chrome', 'Application', 'chrome.exe'),
         ('Mozilla Firefox', 'firefox.exe'),
     ]
     candidates: list[Path] = []
-    for root in roots:
-        if not root:
-            continue
-        for parts in relative:
+    for parts in relative:
+        for root in roots:
+            if not root:
+                continue
             candidates.append(Path(root).joinpath(*parts))
-    for name in ('chrome.exe', 'msedge.exe', 'firefox.exe'):
+    for name in ('msedge.exe', 'chrome.exe', 'firefox.exe'):
         found = shutil.which(name)
         if found:
             candidates.append(Path(found))
@@ -980,6 +984,29 @@ def _windows_browser_paths() -> list[Path]:
         seen.add(key)
         unique.append(path)
     return unique
+
+
+def _browser_profile_dir(browser: Path) -> Path:
+    """为浏览器使用独立配置，避免默认配置目录不可写。"""
+    profile = Path(tempfile.gettempdir()) / 'flutter_test_browser' / browser.stem
+    profile.mkdir(parents=True, exist_ok=True)
+    return profile
+
+
+def _browser_arguments(browser: Path, profile: Path, index: Path) -> list[str]:
+    """构造 Chromium 浏览器的启动参数。"""
+    if browser.name.lower() == 'firefox.exe':
+        return ['-no-remote', index.as_uri()]
+    return [
+        f'--user-data-dir={profile}',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-crash-reporter',
+        '--disable-breakpad',
+        '--no-crashpad',
+        '--new-window',
+        index.as_uri(),
+    ]
 
 
 class OverviewView(QWidget):
