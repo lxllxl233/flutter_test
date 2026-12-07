@@ -572,6 +572,14 @@ class MainWindow(QMainWindow):
     def _create_report(self, record: ReportRecord) -> None:
         if self.project is None:
             return
+        if not record.has_results:
+            QMessageBox.information(
+                self,
+                '无法生成 Allure 报告',
+                '这条构建记录没有 Allure 原始结果（*-result.json）。\n'
+                '请选择包含 pytest 用例结果的构建记录。',
+            )
+            return
         if self._allure_runner is None:
             self._allure_runner = AllureRunner(self)
             self._allure_runner.completed.connect(self._on_report_finished)

@@ -783,10 +783,14 @@ class ReportListView(QWidget):
         self.table.selectRow(row)
         menu = QMenu(self)
         menu.addAction('打开报告', lambda: self.reportActivated.emit(record))
-        menu.addAction(
-            '创建 Allure 报告',
-            lambda: self.createRequested.emit(record),
-        )
+        if record.has_results:
+            menu.addAction(
+                '创建 Allure 报告',
+                lambda: self.createRequested.emit(record),
+            )
+        else:
+            action = menu.addAction('没有原始结果，无法生成报告')
+            action.setEnabled(False)
         menu.exec(self.table.viewport().mapToGlobal(position))
 
 
@@ -853,6 +857,22 @@ class ReportDetailView(QWidget):
             self.open_button.setVisible(True)
             self.create_button.setVisible(False)
             self.browser.setHtml(_allure_summary_html(record))
+        elif not record.has_results:
+            self.meta.setText(
+                f'构建记录：{record.path} · 没有 Allure 原始结果'
+            )
+            self.open_button.setVisible(False)
+            self.create_button.setVisible(False)
+            self.browser.setHtml(
+                f"""
+                <div style="font-family:'Microsoft YaHei UI'; padding:40px; color:#49454F;">
+                  <h2 style="color:#6750A4;">没有可生成的 Allure 结果</h2>
+                  <p>这条记录里没有 <code>*-result.json</code>，可能只是旧的 HTML 报告目录或一次空构建。</p>
+                  <p>请选择包含 pytest 原始结果的构建记录；只有执行过用例的记录才能生成 Allure 报告。</p>
+                  <p style="color:#79747E;">{record.path}</p>
+                </div>
+                """
+            )
         else:
             self.meta.setText(f'构建记录：{record.path} · Allure 报告尚未生成')
             self.open_button.setVisible(False)

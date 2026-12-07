@@ -124,6 +124,11 @@ class ReportRecord:
     def report_index(self) -> Path:
         return self.path / 'report' / 'index.html'
 
+    @property
+    def has_results(self) -> bool:
+        """是否有可供 Allure 处理的 pytest 原始结果。"""
+        return self.total > 0
+
 
 def is_ignored_name(name: str) -> bool:
     if name in IGNORED_DIRS:
