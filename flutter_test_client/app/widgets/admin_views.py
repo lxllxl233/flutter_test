@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import webbrowser
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import QProcess, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -916,12 +917,21 @@ class ReportDetailView(QWidget):
 
         opened = False
         if sys.platform == 'win32':
-            try:
-                os.startfile(str(index))  # type: ignore[attr-defined]
-                opened = True
-            except OSError:
-                opened = False
-        if not opened:
+            # Windows 的 .html 关联有时仍指向已禁用的 IE，QDesktopServices
+            # 即使返回 True 也可能没有任何窗口。直接启动已安装的浏览器。
+            for browser in _windows_browser_paths():
+                result = QProcess.startDetached(str(browser), [str(index)])
+                started = result[0] if isinstance(result, tuple) else bool(result)
+                if started:
+                    opened = True
+                    break
+            if not opened:
+                try:
+                    os.startfile(str(index))  # type: ignore[attr-defined]
+                    opened = True
+                except OSError:
+                    opened = False
+        else:
             opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(index)))
         if not opened:
             try:
@@ -937,6 +947,39 @@ class ReportDetailView(QWidget):
             f'未能打开报告：\n{index}\n\n'
             '请确认系统已安装浏览器并设置了 HTML 文件关联。',
         )
+
+
+def _windows_browser_paths() -> list[Path]:
+    """按优先级查找 Windows 上可用的浏览器可执行文件。"""
+    roots = [
+        os.environ.get('PROGRAMFILES'),
+        os.environ.get('PROGRAMFILES(X86)'),
+        os.environ.get('LOCALAPPDATA'),
+    ]
+    relative = [
+        ('Google', 'Chrome', 'Application', 'chrome.exe'),
+        ('Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        ('Mozilla Firefox', 'firefox.exe'),
+    ]
+    candidates: list[Path] = []
+    for root in roots:
+        if not root:
+            continue
+        for parts in relative:
+            candidates.append(Path(root).joinpath(*parts))
+    for name in ('chrome.exe', 'msedge.exe', 'firefox.exe'):
+        found = shutil.which(name)
+        if found:
+            candidates.append(Path(found))
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for path in candidates:
+        key = str(path).lower()
+        if key in seen or not path.is_file():
+            continue
+        seen.add(key)
+        unique.append(path)
+    return unique
 
 
 class OverviewView(QWidget):
