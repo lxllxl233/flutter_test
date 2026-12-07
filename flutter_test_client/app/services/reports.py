@@ -68,7 +68,10 @@ class AllureRunner(QObject):
             except AttributeError:
                 pass
         self._process = process
-        process.start(allure, ['generate', str(record), '-o', str(output), '--clean'])
+        process.start(
+            allure,
+            ['generate', str(record), '-o', str(output), '--clean', '--single-file'],
+        )
         return True
 
     @staticmethod
