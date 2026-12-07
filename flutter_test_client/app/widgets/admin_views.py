@@ -1,6 +1,9 @@
 """后台管理风格的列表页与 Allure 报告页。"""
 from __future__ import annotations
 
+import os
+import sys
+import webbrowser
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, Signal
@@ -15,6 +18,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMenu,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -899,10 +903,40 @@ class ReportDetailView(QWidget):
             self.createRequested.emit(self.record)
 
     def _open_external(self) -> None:
-        if self.record is not None and self.record.report_index.is_file():
-            QDesktopServices.openUrl(
-                QUrl.fromLocalFile(str(self.record.report_index))
+        if self.record is None:
+            return
+        index = self.record.report_index
+        if not index.is_file():
+            QMessageBox.information(
+                self,
+                '报告不存在',
+                f'报告文件不存在：\n{index}\n\n请先创建 Allure 报告。',
             )
+            return
+
+        opened = False
+        if sys.platform == 'win32':
+            try:
+                os.startfile(str(index))  # type: ignore[attr-defined]
+                opened = True
+            except OSError:
+                opened = False
+        if not opened:
+            opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(index)))
+        if not opened:
+            try:
+                opened = webbrowser.open(index.as_uri())
+            except Exception:
+                opened = False
+        if opened:
+            self.statusInfo.emit(f'已在浏览器打开：{index.name}')
+            return
+        QMessageBox.warning(
+            self,
+            '无法打开浏览器',
+            f'未能打开报告：\n{index}\n\n'
+            '请确认系统已安装浏览器并设置了 HTML 文件关联。',
+        )
 
 
 class OverviewView(QWidget):
