@@ -103,6 +103,15 @@ class ProjectFilterProxy(QSortFilterProxyModel):
             right_rank = self._top_rank(right_path)
             if left_rank != right_rank:
                 return left_rank < right_rank
+            # 报告记录按时间戳目录名倒序，最新构建排在最上面
+            report_root = self.project / 'report'
+            if (
+                left_dir
+                and right_dir
+                and left_path.parent == report_root
+                and right_path.parent == report_root
+            ):
+                return left_path.name > right_path.name
         return super().lessThan(left, right)
 
     def _top_rank(self, path: Path) -> int:

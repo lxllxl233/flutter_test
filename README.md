@@ -499,6 +499,10 @@ CONFIG_DICT['AUTO_CREATE_ALLURE_REPORT'] = True
 
 *图 6：桌面端读取 Allure 原始结果，展示总数、通过/失败和用例明细；完整 HTML 在系统浏览器打开。*
 
+![报告列表倒序](img/客户端-报告列表.png)
+
+*图 7：报告目录按构建时间倒序展示，左侧资源树和右侧列表都让最新记录排在最上面。*
+
 > 只有包含 `*-result.json` 的构建记录才能生成 Allure 报告。空构建或旧的 HTML 报告目录不会被当作原始结果，客户端会提示“没有可生成的 Allure 结果”，不再把 Allure 的 Java 异常直接弹给用户。
 
 报告目录和日志目录默认被 `.gitignore` 忽略，只保留 `simple_project/report/.gitkeep`。
