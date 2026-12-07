@@ -6,3 +6,6 @@ simple_project/case_log
 simple_project/report/*
 !simple_project/report/.gitkeep
 debug.log
+allure-report/
+flutter_test_browser/
+flutter_test_client/flutter_test_browser/

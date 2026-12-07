@@ -45,6 +45,7 @@ from app.services.project import (
     scan_plans,
     scan_reports,
 )
+from app.services.report_server import report_url
 
 TABLE_STYLE = """
 QTableWidget {
@@ -915,6 +916,15 @@ class ReportDetailView(QWidget):
                 f'报告文件不存在：\n{index}\n\n请先创建 Allure 报告。',
             )
             return
+        try:
+            target_url = report_url(index.parent)
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                '无法启动报告服务',
+                f'无法启动本地报告服务：\n{exc}\n\n报告文件：{index}',
+            )
+            return
 
         opened = False
         if sys.platform == 'win32':
@@ -923,7 +933,7 @@ class ReportDetailView(QWidget):
             # 同时使用隔离配置目录，避免受限环境无法写入默认浏览器配置。
             for browser in _windows_browser_paths():
                 profile = _browser_profile_dir(browser)
-                args = _browser_arguments(browser, profile, index)
+                args = _browser_arguments(browser, profile, target_url)
                 result = QProcess.startDetached(str(browser), args)
                 started = result[0] if isinstance(result, tuple) else bool(result)
                 if started:
@@ -931,15 +941,15 @@ class ReportDetailView(QWidget):
                     break
             if not opened:
                 try:
-                    os.startfile(str(index))  # type: ignore[attr-defined]
+                    os.startfile(target_url)  # type: ignore[attr-defined]
                     opened = True
                 except OSError:
                     opened = False
         else:
-            opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(index)))
+            opened = QDesktopServices.openUrl(QUrl(target_url))
         if not opened:
             try:
-                opened = webbrowser.open(index.as_uri())
+                opened = webbrowser.open(target_url)
             except Exception:
                 opened = False
         if opened:
@@ -948,8 +958,8 @@ class ReportDetailView(QWidget):
         QMessageBox.warning(
             self,
             '无法打开浏览器',
-            f'未能打开报告：\n{index}\n\n'
-            '请确认系统已安装浏览器并设置了 HTML 文件关联。',
+            f'未能打开报告：\n{target_url}\n\n'
+            '请确认系统已安装浏览器并设置了默认浏览器。',
         )
 
 
@@ -993,10 +1003,10 @@ def _browser_profile_dir(browser: Path) -> Path:
     return profile
 
 
-def _browser_arguments(browser: Path, profile: Path, index: Path) -> list[str]:
+def _browser_arguments(browser: Path, profile: Path, target_url: str) -> list[str]:
     """构造 Chromium 浏览器的启动参数。"""
     if browser.name.lower() == 'firefox.exe':
-        return ['-no-remote', index.as_uri()]
+        return ['-no-remote', target_url]
     return [
         f'--user-data-dir={profile}',
         '--no-first-run',
@@ -1005,7 +1015,7 @@ def _browser_arguments(browser: Path, profile: Path, index: Path) -> list[str]:
         '--disable-breakpad',
         '--no-crashpad',
         '--new-window',
-        index.as_uri(),
+        target_url,
     ]
 
 
