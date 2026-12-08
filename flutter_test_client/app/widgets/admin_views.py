@@ -16,6 +16,7 @@ from PySide6.QtCore import QProcess, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QFrame,
@@ -837,6 +838,10 @@ class ReportDetailView(QWidget):
         self.open_button.setObjectName('TextButton')
         self.open_button.clicked.connect(self._open_external)
         title_row.addWidget(self.open_button)
+        self.copy_button = QPushButton('复制报告链接')
+        self.copy_button.setObjectName('TextButton')
+        self.copy_button.clicked.connect(self._copy_report_link)
+        title_row.addWidget(self.copy_button)
         self.create_button = QPushButton('创建 Allure 报告')
         self.create_button.setObjectName('PrimaryButton')
         self.create_button.clicked.connect(self._request_create)
@@ -872,6 +877,7 @@ class ReportDetailView(QWidget):
                 f'   ·   {display_relative(self.project, record.report_index) if self.project else record.report_index.name}'
             )
             self.open_button.setVisible(True)
+            self.copy_button.setVisible(True)
             self.create_button.setVisible(False)
             self.browser.setHtml(_allure_summary_html(record))
         elif not record.has_results:
@@ -879,6 +885,7 @@ class ReportDetailView(QWidget):
                 f'构建记录：{record.path} · 没有 Allure 原始结果'
             )
             self.open_button.setVisible(False)
+            self.copy_button.setVisible(False)
             self.create_button.setVisible(False)
             self.browser.setHtml(
                 f"""
@@ -893,6 +900,7 @@ class ReportDetailView(QWidget):
         else:
             self.meta.setText(f'构建记录：{record.path} · Allure 报告尚未生成')
             self.open_button.setVisible(False)
+            self.copy_button.setVisible(False)
             self.create_button.setVisible(True)
             self.browser.setHtml(
                 f"""
@@ -914,6 +922,19 @@ class ReportDetailView(QWidget):
     def _request_create(self) -> None:
         if self.record is not None:
             self.createRequested.emit(self.record)
+
+    def _copy_report_link(self) -> None:
+        if self.record is None or not self.record.report_index.is_file():
+            return
+        try:
+            url = report_url(self.record.report_index.parent)
+        except OSError as exc:
+            logger.exception('copy report link: server start failed')
+            QMessageBox.warning(self, '无法生成链接', str(exc))
+            return
+        QApplication.clipboard().setText(url)
+        self.statusInfo.emit(f'报告链接已复制：{url}')
+        logger.info('copy report link: url=%s', url)
 
     def _open_external(self) -> None:
         logger.info('open report: clicked')
@@ -1103,9 +1124,10 @@ def _default_http_browser() -> Path | None:
 
 
 def _browser_profile_dir(browser: Path) -> Path:
-    """为浏览器使用独立配置，避免默认配置目录不可写。"""
-    profile = Path(tempfile.gettempdir()) / 'flutter_test_browser' / browser.stem
-    profile.mkdir(parents=True, exist_ok=True)
+    """为 Chrome 使用全新的独立配置，避免复用后台无窗口实例。"""
+    profile = Path(
+        tempfile.mkdtemp(prefix=f'flutter_test_{browser.stem}_')
+    )
     return profile
 
 
@@ -1124,11 +1146,14 @@ def _browser_arguments(browser: Path, profile: Path, target_url: str) -> list[st
         '--disable-breakpad',
         '--no-crashpad',
         '--disable-extensions',
+        '--disable-gpu',
         '--no-proxy-server',
         '--proxy-bypass-list=<-loopback>',
         '--new-window',
         target_url,
     ]
+    if browser.name.lower() == 'chrome.exe':
+        args.insert(0, f'--user-data-dir={profile}')
     return args
 
 
