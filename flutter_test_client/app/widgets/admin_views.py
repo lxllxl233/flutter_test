@@ -2,23 +2,16 @@
 from __future__ import annotations
 
 import logging
-import os
-import shlex
+import re
 import shutil
-import subprocess
-import sys
-import tempfile
-import time
-import webbrowser
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QApplication,
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -50,12 +43,6 @@ from app.services.project import (
     scan_plans,
     scan_reports,
 )
-from app.services.report_server import (
-    clear_report_request,
-    report_url,
-    wait_for_report_request,
-)
-
 logger = logging.getLogger('flutter_test_client.report')
 
 TABLE_STYLE = """
@@ -813,7 +800,7 @@ class ReportListView(QWidget):
 
 
 class ReportDetailView(QWidget):
-    """右侧渲染 Allure 结果摘要；完整 HTML 可交给系统浏览器。"""
+    """右侧渲染 Allure 结果摘要，并支持下载完整 HTML 报告。"""
 
     createRequested = Signal(object)
     statusInfo = Signal(str)
@@ -834,14 +821,10 @@ class ReportDetailView(QWidget):
         self.title.setObjectName('PageTitle')
         title_row.addWidget(self.title)
         title_row.addStretch(1)
-        self.open_button = QPushButton('在浏览器打开')
-        self.open_button.setObjectName('TextButton')
-        self.open_button.clicked.connect(self._open_external)
-        title_row.addWidget(self.open_button)
-        self.copy_button = QPushButton('复制报告链接')
-        self.copy_button.setObjectName('TextButton')
-        self.copy_button.clicked.connect(self._copy_report_link)
-        title_row.addWidget(self.copy_button)
+        self.download_button = QPushButton('下载报告')
+        self.download_button.setObjectName('PrimaryButton')
+        self.download_button.clicked.connect(self._download_report)
+        title_row.addWidget(self.download_button)
         self.create_button = QPushButton('创建 Allure 报告')
         self.create_button.setObjectName('PrimaryButton')
         self.create_button.clicked.connect(self._request_create)
@@ -876,16 +859,14 @@ class ReportDetailView(QWidget):
                 f'{record.passed} passed · {record.failed} failed · {record.total} total'
                 f'   ·   {display_relative(self.project, record.report_index) if self.project else record.report_index.name}'
             )
-            self.open_button.setVisible(True)
-            self.copy_button.setVisible(True)
+            self.download_button.setVisible(True)
             self.create_button.setVisible(False)
             self.browser.setHtml(_allure_summary_html(record))
         elif not record.has_results:
             self.meta.setText(
                 f'构建记录：{record.path} · 没有 Allure 原始结果'
             )
-            self.open_button.setVisible(False)
-            self.copy_button.setVisible(False)
+            self.download_button.setVisible(False)
             self.create_button.setVisible(False)
             self.browser.setHtml(
                 f"""
@@ -899,8 +880,7 @@ class ReportDetailView(QWidget):
             )
         else:
             self.meta.setText(f'构建记录：{record.path} · Allure 报告尚未生成')
-            self.open_button.setVisible(False)
-            self.copy_button.setVisible(False)
+            self.download_button.setVisible(False)
             self.create_button.setVisible(True)
             self.browser.setHtml(
                 f"""
@@ -923,31 +903,11 @@ class ReportDetailView(QWidget):
         if self.record is not None:
             self.createRequested.emit(self.record)
 
-    def _copy_report_link(self) -> None:
-        if self.record is None or not self.record.report_index.is_file():
-            return
-        try:
-            url = report_url(self.record.report_index.parent)
-        except OSError as exc:
-            logger.exception('copy report link: server start failed')
-            QMessageBox.warning(self, '无法生成链接', str(exc))
-            return
-        QApplication.clipboard().setText(url)
-        self.statusInfo.emit(f'报告链接已复制：{url}')
-        logger.info('copy report link: url=%s', url)
-
-    def _open_external(self) -> None:
-        logger.info('open report: clicked')
+    def _download_report(self) -> None:
+        logger.info('download report: clicked')
         if self.record is None:
-            logger.warning('open report: no record selected')
             return
         index = self.record.report_index
-        logger.info(
-            'open report: record=%s index=%s exists=%s',
-            self.record.path,
-            index,
-            index.is_file(),
-        )
         if not index.is_file():
             QMessageBox.information(
                 self,
@@ -955,234 +915,77 @@ class ReportDetailView(QWidget):
                 f'报告文件不存在：\n{index}\n\n请先创建 Allure 报告。',
             )
             return
-        try:
-            # 始终用 localhost 随机端口提供报告，避免 file:// 下的
-            # XHR/同源限制，也避免浏览器直接打开目录内的 index.html。
-            target_url = report_url(index.parent)
-            target_url = f'{target_url}?open={time.time_ns()}'
-            clear_report_request(index.parent)
-            logger.info('open report: server ready url=%s', target_url)
-        except OSError as exc:
-            logger.exception('open report: server start failed')
-            QMessageBox.warning(
+
+        safe_name = re.sub(r'[<>:"/\\|?*]+', '_', self.record.name).strip()
+        safe_name = safe_name or 'allure-report'
+        downloads = Path.home() / 'Downloads'
+        default_dir = downloads if downloads.is_dir() else Path.home()
+        single_file = _is_single_file_report(index)
+
+        if single_file:
+            suggested = default_dir / f'Allure-{safe_name}.html'
+            filename, _ = QFileDialog.getSaveFileName(
                 self,
-                '无法启动报告服务',
-                f'无法启动本地报告服务：\n{exc}\n\n报告文件：{index}',
+                '下载 Allure 报告',
+                str(suggested),
+                'HTML 报告 (*.html *.htm)',
             )
-            return
-
-        opened = False
-        default_browser: Path | None = None
-        if sys.platform == 'win32':
-            # 先直接启动默认浏览器；不依赖 QDesktopServices 的返回值，
-            # 而是等待浏览器真正请求到本地报告 URL。
-            default_browser = _default_http_browser()
-            logger.info('open report: default browser=%s', default_browser)
-            if default_browser is not None:
-                _launch_browser(default_browser, target_url)
-                opened = wait_for_report_request(index.parent, 3.0)
-                logger.info(
-                    'open report: default browser requested report=%s',
-                    opened,
+            if not filename:
+                return
+            target = Path(filename)
+            if target.suffix.lower() not in {'.html', '.htm'}:
+                target = target.with_suffix('.html')
+            try:
+                shutil.copy2(index, target)
+            except OSError as exc:
+                logger.exception('download report: copy failed')
+                QMessageBox.warning(self, '下载失败', str(exc))
+                return
+        else:
+            suggested = default_dir / f'Allure-{safe_name}.zip'
+            filename, _ = QFileDialog.getSaveFileName(
+                self,
+                '下载 Allure 报告',
+                str(suggested),
+                'ZIP 压缩包 (*.zip)',
+            )
+            if not filename:
+                return
+            target = Path(filename)
+            if target.suffix.lower() != '.zip':
+                target = target.with_suffix('.zip')
+            try:
+                archive = shutil.make_archive(
+                    str(target.with_suffix('')),
+                    'zip',
+                    root_dir=str(index.parent),
                 )
-            if not opened:
-                logger.info('open report: trying Explorer shell')
-                _open_with_explorer(target_url)
-                opened = wait_for_report_request(index.parent, 1.5)
-                logger.info('open report: explorer requested report=%s', opened)
-            if not opened:
-                for browser in _windows_browser_paths():
-                    if (
-                        default_browser is not None
-                        and browser.resolve() == default_browser.resolve()
-                    ):
-                        continue
-                    logger.info('open report: trying fallback browser=%s', browser)
-                    _launch_browser(browser, target_url)
-                    opened = wait_for_report_request(index.parent, 2.0)
-                    logger.info(
-                        'open report: fallback browser=%s requested report=%s',
-                        browser,
-                        opened,
-                    )
-                    if opened:
-                        break
-        if not opened and default_browser is None:
-            try:
-                opened = QDesktopServices.openUrl(QUrl(target_url))
-                logger.info('open report: QDesktopServices returned %r', opened)
-            except Exception:  # noqa: BLE001
-                logger.exception('open report: QDesktopServices failed')
-                opened = False
-            if opened:
-                opened = wait_for_report_request(index.parent, 2.0)
-                logger.info('open report: QDesktopServices requested report=%s', opened)
-        if not opened and default_browser is None:
-            try:
-                opened = webbrowser.open(target_url)
-                logger.info('open report: webbrowser returned %r', opened)
-            except Exception:  # noqa: BLE001
-                logger.exception('open report: webbrowser failed')
-                opened = False
-            if opened:
-                opened = wait_for_report_request(index.parent, 2.0)
-                logger.info('open report: webbrowser requested report=%s', opened)
-        if opened:
-            self.statusInfo.emit(f'已在默认浏览器打开：{target_url}')
-            logger.info('open report: success url=%s', target_url)
-            return
-        logger.error('open report: all browser launch methods failed')
-        QMessageBox.warning(
+                target = Path(archive)
+            except OSError as exc:
+                logger.exception('download report: zip failed')
+                QMessageBox.warning(self, '下载失败', str(exc))
+                return
+
+        logger.info('download report: saved target=%s single=%s', target, single_file)
+        self.statusInfo.emit(f'报告已下载：{target}')
+        QMessageBox.information(
             self,
-            '无法打开浏览器',
-            f'未能打开报告：\n{target_url}\n\n'
-            '请确认系统已安装浏览器并设置了默认浏览器。',
+            '下载完成',
+            f'报告已保存到：\n{target}\n\n'
+            'HTML 报告可直接双击，用浏览器打开。',
         )
 
 
-def _windows_browser_paths() -> list[Path]:
-    """按优先级查找 Windows 上可用的浏览器可执行文件。"""
-    roots = [
-        os.environ.get('PROGRAMFILES'),
-        os.environ.get('PROGRAMFILES(X86)'),
-        os.environ.get('LOCALAPPDATA'),
-    ]
-    relative = [
-        ('Microsoft', 'Edge', 'Application', 'msedge.exe'),
-        ('Google', 'Chrome', 'Application', 'chrome.exe'),
-        ('Mozilla Firefox', 'firefox.exe'),
-    ]
-    candidates: list[Path] = []
-    for parts in relative:
-        for root in roots:
-            if not root:
-                continue
-            candidates.append(Path(root).joinpath(*parts))
-    for name in ('msedge.exe', 'chrome.exe', 'firefox.exe'):
-        found = shutil.which(name)
-        if found:
-            candidates.append(Path(found))
-    unique: list[Path] = []
-    seen: set[str] = set()
-    for path in candidates:
-        key = str(path).lower()
-        if key in seen or not path.is_file():
-            continue
-        seen.add(key)
-        unique.append(path)
-    return unique
-
-
-def _open_with_explorer(target_url: str) -> bool:
-    """通过 Explorer 的 ShellExecute 打开 URL，等价于用户点击链接。"""
-    if sys.platform != 'win32':
-        return False
-    explorer = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'explorer.exe'
-    if not explorer.is_file():
-        logger.warning('explorer: not found path=%s', explorer)
-        return False
+def _is_single_file_report(index: Path) -> bool:
+    """判断报告是否是 Allure --single-file 生成的独立 HTML。"""
     try:
-        process = subprocess.Popen(
-            [str(explorer), target_url],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-        )
-        logger.info('explorer: pid=%s url=%s', process.pid, target_url)
-        return True
+        if index.stat().st_size < 1_000_000:
+            return False
+        with index.open('r', encoding='utf-8', errors='ignore') as handle:
+            head = handle.read(4096)
     except OSError:
-        logger.exception('explorer: launch failed')
         return False
-
-
-def _default_http_browser() -> Path | None:
-    """从 Windows 注册表解析默认 HTTP 浏览器可执行文件。"""
-    if sys.platform != 'win32':
-        return None
-    try:
-        import winreg
-
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r'Software\Microsoft\Windows\Shell\Associations'
-            r'\UrlAssociations\http\UserChoice',
-        ) as key:
-            prog_id, _ = winreg.QueryValueEx(key, 'ProgId')
-        with winreg.OpenKey(
-            winreg.HKEY_CLASSES_ROOT,
-            rf'{prog_id}\shell\open\command',
-        ) as key:
-            command, _ = winreg.QueryValueEx(key, '')
-        executable = shlex.split(command, posix=False)[0].strip('"')
-        path = Path(executable)
-        if path.is_file():
-            return path
-    except (OSError, IndexError, ValueError):
-        return None
-    return None
-
-
-def _browser_profile_dir(browser: Path) -> Path:
-    """为 Chrome 使用全新的独立配置，避免复用后台无窗口实例。"""
-    profile = Path(
-        tempfile.mkdtemp(prefix=f'flutter_test_{browser.stem}_')
-    )
-    return profile
-
-
-def _browser_arguments(browser: Path, profile: Path, target_url: str) -> list[str]:
-    """构造浏览器的启动参数。
-
-    Chrome 的默认配置可能不可写，使用独立配置；Edge 在受限环境下用
-    默认配置反而更容易复用已有窗口，因此不强制替换 profile。
-    """
-    if browser.name.lower() == 'firefox.exe':
-        return ['-no-remote', target_url]
-    args = [
-        '--no-first-run',
-        '--no-default-browser-check',
-        '--disable-crash-reporter',
-        '--disable-breakpad',
-        '--no-crashpad',
-        '--disable-extensions',
-        '--disable-gpu',
-        '--no-proxy-server',
-        '--proxy-bypass-list=<-loopback>',
-        '--new-window',
-        target_url,
-    ]
-    if browser.name.lower() == 'chrome.exe':
-        args.insert(0, f'--user-data-dir={profile}')
-    return args
-
-
-def _launch_browser(browser: Path, target_url: str) -> bool:
-    """启动浏览器，并根据进程是否存活判断是否真的启动成功。"""
-    profile = _browser_profile_dir(browser)
-    args = _browser_arguments(browser, profile, target_url)
-    logger.info('browser: launch exe=%s args=%s', browser, args)
-    try:
-        process = subprocess.Popen(
-            [str(browser), *args],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-        )
-    except OSError:
-        logger.exception('browser: Popen failed exe=%s', browser)
-        return False
-
-    time.sleep(0.8)
-    exit_code = process.poll()
-    logger.info(
-        'browser: pid=%s exit_after_800ms=%r',
-        process.pid,
-        exit_code,
-    )
-    # Chromium 可能把 URL 交给已有实例后以 0 退出，这仍然算打开成功。
-    return exit_code in (None, 0)
+    return 'src="app.js"' not in head
 
 
 class OverviewView(QWidget):

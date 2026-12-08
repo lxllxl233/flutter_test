@@ -10,3 +10,4 @@ allure-report/
 flutter_test_browser/
 flutter_test_client/flutter_test_browser/
 flutter_test_client/client.log
+flutter_test_client/flutter_test_chrome_*

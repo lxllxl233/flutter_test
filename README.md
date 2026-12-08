@@ -125,7 +125,7 @@ python main.py --project ../simple_project
 - 顶部环境下拉框读取 `config/**/*.json` 的 `env_name`，构建时把环境传给框架；
 - 构建前自动设置 `FRAME_PROJECT_NAME`、`FRAME_PROJECT_ROOT`、`FRAME_TEST_BED`、`FRAME_CASE_IDS` 或 `FRAME_TASK`；
 - 选中测试计划后直接构建该计划，不需要手动输入用例 id；
-- 报告目录可对某次构建执行 `allure generate`，右侧展示结果摘要，完整 HTML 通过系统浏览器打开；
+- 报告目录可对某次构建执行 `allure generate`，右侧展示结果摘要，并可将完整 HTML 报告下载到本地；
 - 底部构建窗口显示命令行、工作目录、实时日志、退出码和 pytest 统计。
 
 ![项目总览](img/客户端-项目总览.png)
@@ -499,7 +499,7 @@ CONFIG_DICT['AUTO_CREATE_ALLURE_REPORT'] = True
 
 ![Allure 报告摘要](img/客户端-Allure报告.png)
 
-*图 6：桌面端读取 Allure 原始结果，展示总数、通过/失败和用例明细；完整 HTML 在系统浏览器打开。*
+*图 6：桌面端读取 Allure 原始结果，展示总数、通过/失败和用例明细；点击「下载报告」保存完整 HTML。*
 
 ![报告列表倒序](img/客户端-报告列表.png)
 
