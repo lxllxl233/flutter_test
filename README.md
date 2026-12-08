@@ -95,7 +95,7 @@ allure --version
 如果没有安装，可以先只查看 pytest 结果和原始 Allure 文件；安装后执行：
 
 ```bash
-allure generate simple_project/report/<时间戳> -o simple_project/report/<时间戳>/report --clean
+allure generate simple_project/report/<时间戳> -o simple_project/report/<时间戳>/report --clean --single-file
 allure open simple_project/report/<时间戳>/report
 ```
 
@@ -482,7 +482,7 @@ simple_project/report/2026_01_01_12_00_00/
 手动生成并打开：
 
 ```bash
-allure generate simple_project/report/<时间戳> -o simple_project/report/<时间戳>/report --clean
+allure generate simple_project/report/<时间戳> -o simple_project/report/<时间戳>/report --clean --single-file
 allure open simple_project/report/<时间戳>/report
 ```
 
@@ -494,6 +494,8 @@ CONFIG_DICT['AUTO_CREATE_ALLURE_REPORT'] = True
 ```
 
 或在 `self_conf.json` 的 `frame_conf` 中覆盖。自动生成依赖 `allure` 命令在 `PATH` 中可用；没有安装 CLI 时，pytest 仍会正常执行，只是没有 HTML 报告。
+
+报告默认使用 `--single-file` 生成，CSS、JS 和测试数据都内嵌在 `index.html`，可以直接在浏览器打开。Allure 中展开步骤后，可以在「步骤日志」附件里看到该步骤执行期间 logger 输出的内容。
 
 ![Allure 报告摘要](img/客户端-Allure报告.png)
 

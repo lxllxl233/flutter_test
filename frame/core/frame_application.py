@@ -82,7 +82,10 @@ class FrameApplication:
             logger.info(f'自动生成测试报告：{auto_report}')
             if auto_report:
                 logger.info('开始生成测试报告')
-                os.system(f'allure generate {self.allure_dir} -o {self.allure_report_dir} --clean')
+                os.system(
+                    f'allure generate {self.allure_dir} '
+                    f'-o {self.allure_report_dir} --clean --single-file'
+                )
         except Exception as e:
             logger.error(f'框架启动失败：{e}')
             sys.exit(1)

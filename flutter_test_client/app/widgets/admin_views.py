@@ -1030,6 +1030,9 @@ def _browser_arguments(browser: Path, profile: Path, target_url: str) -> list[st
         '--disable-crash-reporter',
         '--disable-breakpad',
         '--no-crashpad',
+        '--disable-extensions',
+        '--no-proxy-server',
+        '--proxy-bypass-list=<-loopback>',
         '--new-window',
         target_url,
     ]
