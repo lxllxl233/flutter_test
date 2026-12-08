@@ -917,11 +917,9 @@ class ReportDetailView(QWidget):
             )
             return
         try:
-            target_url = (
-                index.as_uri()
-                if _is_single_file_report(index)
-                else report_url(index.parent)
-            )
+            # 始终用 localhost 随机端口提供报告，避免 file:// 下的
+            # XHR/同源限制，也避免浏览器直接打开目录内的 index.html。
+            target_url = report_url(index.parent)
         except OSError as exc:
             QMessageBox.warning(
                 self,
@@ -931,10 +929,17 @@ class ReportDetailView(QWidget):
             return
 
         opened = False
-        if sys.platform == 'win32':
-            # Windows 的 .html 关联有时仍指向已禁用的 IE，QDesktopServices
-            # 即使返回 True 也可能没有任何窗口。直接启动已安装的浏览器；
-            # 同时使用隔离配置目录，避免受限环境无法写入默认浏览器配置。
+        try:
+            opened = QDesktopServices.openUrl(QUrl(target_url))
+        except Exception:  # noqa: BLE001
+            opened = False
+        if not opened:
+            try:
+                opened = webbrowser.open(target_url)
+            except Exception:  # noqa: BLE001
+                opened = False
+        if not opened and sys.platform == 'win32':
+            # 极端情况下系统没有可用的默认浏览器，再按已安装浏览器兜底。
             for browser in _windows_browser_paths():
                 profile = _browser_profile_dir(browser)
                 args = _browser_arguments(browser, profile, target_url)
@@ -943,21 +948,8 @@ class ReportDetailView(QWidget):
                 if started:
                     opened = True
                     break
-            if not opened:
-                try:
-                    os.startfile(target_url)  # type: ignore[attr-defined]
-                    opened = True
-                except OSError:
-                    opened = False
-        else:
-            opened = QDesktopServices.openUrl(QUrl(target_url))
-        if not opened:
-            try:
-                opened = webbrowser.open(target_url)
-            except Exception:
-                opened = False
         if opened:
-            self.statusInfo.emit(f'已在浏览器打开：{index.name}')
+            self.statusInfo.emit(f'已在默认浏览器打开：{target_url}')
             return
         QMessageBox.warning(
             self,
@@ -998,18 +990,6 @@ def _windows_browser_paths() -> list[Path]:
         seen.add(key)
         unique.append(path)
     return unique
-
-
-def _is_single_file_report(index: Path) -> bool:
-    """判断是否是 Allure --single-file 生成的独立 HTML。"""
-    try:
-        if index.stat().st_size < 1_000_000:
-            return False
-        with index.open('r', encoding='utf-8', errors='ignore') as handle:
-            head = handle.read(4096)
-    except OSError:
-        return False
-    return 'src="app.js"' not in head
 
 
 def _browser_profile_dir(browser: Path) -> Path:
