@@ -49,7 +49,11 @@ from app.services.project import (
     scan_plans,
     scan_reports,
 )
-from app.services.report_server import report_url
+from app.services.report_server import (
+    clear_report_request,
+    report_url,
+    wait_for_report_request,
+)
 
 logger = logging.getLogger('flutter_test_client.report')
 
@@ -934,6 +938,8 @@ class ReportDetailView(QWidget):
             # 始终用 localhost 随机端口提供报告，避免 file:// 下的
             # XHR/同源限制，也避免浏览器直接打开目录内的 index.html。
             target_url = report_url(index.parent)
+            target_url = f'{target_url}?open={time.time_ns()}'
+            clear_report_request(index.parent)
             logger.info('open report: server ready url=%s', target_url)
         except OSError as exc:
             logger.exception('open report: server start failed')
@@ -947,21 +953,39 @@ class ReportDetailView(QWidget):
         opened = False
         default_browser: Path | None = None
         if sys.platform == 'win32':
-            # 优先交给已经运行在交互桌面里的 Explorer 打开。Python
-            # 子进程可能继承了不同的权限令牌/受限环境，直接 Popen 浏览器
-            # 会出现“请求发出但没有可见窗口”；Explorer 的 ShellExecute
-            # 才等价于用户手动点击链接。
-            opened = _open_with_explorer(target_url)
-            logger.info('open report: explorer shell opened=%s', opened)
+            # 先直接启动默认浏览器；不依赖 QDesktopServices 的返回值，
+            # 而是等待浏览器真正请求到本地报告 URL。
+            default_browser = _default_http_browser()
+            logger.info('open report: default browser=%s', default_browser)
+            if default_browser is not None:
+                _launch_browser(default_browser, target_url)
+                opened = wait_for_report_request(index.parent, 3.0)
+                logger.info(
+                    'open report: default browser requested report=%s',
+                    opened,
+                )
             if not opened:
-                default_browser = _default_http_browser()
-                logger.info('open report: default browser=%s', default_browser)
-                if default_browser is not None:
-                    opened = _launch_browser(default_browser, target_url)
+                logger.info('open report: trying Explorer shell')
+                _open_with_explorer(target_url)
+                opened = wait_for_report_request(index.parent, 1.5)
+                logger.info('open report: explorer requested report=%s', opened)
+            if not opened:
+                for browser in _windows_browser_paths():
+                    if (
+                        default_browser is not None
+                        and browser.resolve() == default_browser.resolve()
+                    ):
+                        continue
+                    logger.info('open report: trying fallback browser=%s', browser)
+                    _launch_browser(browser, target_url)
+                    opened = wait_for_report_request(index.parent, 2.0)
                     logger.info(
-                        'open report: default browser started=%s',
+                        'open report: fallback browser=%s requested report=%s',
+                        browser,
                         opened,
                     )
+                    if opened:
+                        break
         if not opened and default_browser is None:
             try:
                 opened = QDesktopServices.openUrl(QUrl(target_url))
@@ -969,6 +993,9 @@ class ReportDetailView(QWidget):
             except Exception:  # noqa: BLE001
                 logger.exception('open report: QDesktopServices failed')
                 opened = False
+            if opened:
+                opened = wait_for_report_request(index.parent, 2.0)
+                logger.info('open report: QDesktopServices requested report=%s', opened)
         if not opened and default_browser is None:
             try:
                 opened = webbrowser.open(target_url)
@@ -976,19 +1003,9 @@ class ReportDetailView(QWidget):
             except Exception:  # noqa: BLE001
                 logger.exception('open report: webbrowser failed')
                 opened = False
-        if not opened and sys.platform == 'win32':
-            # 极端情况下系统没有可用的默认浏览器，再按已安装浏览器兜底。
-            for browser in _windows_browser_paths():
-                logger.info('open report: trying fallback browser=%s', browser)
-                started = _launch_browser(browser, target_url)
-                logger.info(
-                    'open report: fallback browser=%s started=%s',
-                    browser,
-                    started,
-                )
-                if started:
-                    opened = True
-                    break
+            if opened:
+                opened = wait_for_report_request(index.parent, 2.0)
+                logger.info('open report: webbrowser requested report=%s', opened)
         if opened:
             self.statusInfo.emit(f'已在默认浏览器打开：{target_url}')
             logger.info('open report: success url=%s', target_url)
@@ -1112,8 +1129,6 @@ def _browser_arguments(browser: Path, profile: Path, target_url: str) -> list[st
         '--new-window',
         target_url,
     ]
-    if browser.name.lower() == 'chrome.exe':
-        args.insert(0, f'--user-data-dir={profile}')
     return args
 
 

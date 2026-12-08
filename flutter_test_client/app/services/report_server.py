@@ -17,15 +17,20 @@ logger = logging.getLogger('flutter_test_client.report_server')
 
 
 class _ReportHandler(SimpleHTTPRequestHandler):
-    """报告静态文件处理器，不向控制台输出每个请求。"""
+    """报告静态文件处理器，记录请求供打开流程确认浏览器真的连上。"""
 
     def log_message(self, format: str, *args: object) -> None:
+        self.server.request_seen.set()
         logger.info('http %s %s', self.command, self.path)
 
 
 class _ReportHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)
+        self.request_seen = threading.Event()
 
 
 class ReportServer:
@@ -67,6 +72,25 @@ def report_url(report_dir: Path) -> str:
             server = ReportServer(report_dir)
             _servers[report_dir] = server
         return server.url
+
+
+def clear_report_request(report_dir: Path) -> None:
+    """清除上一次打开留下的请求标记。"""
+    report_dir = report_dir.resolve()
+    with _lock:
+        server = _servers.get(report_dir)
+    if server is not None:
+        server.server.request_seen.clear()
+
+
+def wait_for_report_request(report_dir: Path, timeout: float) -> bool:
+    """等待浏览器实际请求报告页面。"""
+    report_dir = report_dir.resolve()
+    with _lock:
+        server = _servers.get(report_dir)
+    if server is None:
+        return False
+    return server.server.request_seen.wait(timeout)
 
 
 def close_report_servers() -> None:
