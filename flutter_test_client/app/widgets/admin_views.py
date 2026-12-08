@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import logging
 import os
+import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import webbrowser
 from pathlib import Path
 
@@ -942,13 +945,24 @@ class ReportDetailView(QWidget):
             return
 
         opened = False
-        try:
-            opened = QDesktopServices.openUrl(QUrl(target_url))
-            logger.info('open report: QDesktopServices returned %r', opened)
-        except Exception:  # noqa: BLE001
-            logger.exception('open report: QDesktopServices failed')
-            opened = False
-        if not opened:
+        default_browser: Path | None = None
+        if sys.platform == 'win32':
+            default_browser = _default_http_browser()
+            logger.info('open report: default browser=%s', default_browser)
+            if default_browser is not None:
+                opened = _launch_browser(default_browser, target_url)
+                logger.info(
+                    'open report: default browser started=%s',
+                    opened,
+                )
+        if not opened and default_browser is None:
+            try:
+                opened = QDesktopServices.openUrl(QUrl(target_url))
+                logger.info('open report: QDesktopServices returned %r', opened)
+            except Exception:  # noqa: BLE001
+                logger.exception('open report: QDesktopServices failed')
+                opened = False
+        if not opened and default_browser is None:
             try:
                 opened = webbrowser.open(target_url)
                 logger.info('open report: webbrowser returned %r', opened)
@@ -959,14 +973,10 @@ class ReportDetailView(QWidget):
             # 极端情况下系统没有可用的默认浏览器，再按已安装浏览器兜底。
             for browser in _windows_browser_paths():
                 logger.info('open report: trying fallback browser=%s', browser)
-                profile = _browser_profile_dir(browser)
-                args = _browser_arguments(browser, profile, target_url)
-                result = QProcess.startDetached(str(browser), args)
-                started = result[0] if isinstance(result, tuple) else bool(result)
+                started = _launch_browser(browser, target_url)
                 logger.info(
-                    'open report: fallback browser=%s result=%r started=%s',
+                    'open report: fallback browser=%s started=%s',
                     browser,
-                    result,
                     started,
                 )
                 if started:
@@ -1018,6 +1028,33 @@ def _windows_browser_paths() -> list[Path]:
     return unique
 
 
+def _default_http_browser() -> Path | None:
+    """从 Windows 注册表解析默认 HTTP 浏览器可执行文件。"""
+    if sys.platform != 'win32':
+        return None
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r'Software\Microsoft\Windows\Shell\Associations'
+            r'\UrlAssociations\http\UserChoice',
+        ) as key:
+            prog_id, _ = winreg.QueryValueEx(key, 'ProgId')
+        with winreg.OpenKey(
+            winreg.HKEY_CLASSES_ROOT,
+            rf'{prog_id}\shell\open\command',
+        ) as key:
+            command, _ = winreg.QueryValueEx(key, '')
+        executable = shlex.split(command, posix=False)[0].strip('"')
+        path = Path(executable)
+        if path.is_file():
+            return path
+    except (OSError, IndexError, ValueError):
+        return None
+    return None
+
+
 def _browser_profile_dir(browser: Path) -> Path:
     """为浏览器使用独立配置，避免默认配置目录不可写。"""
     profile = Path(tempfile.gettempdir()) / 'flutter_test_browser' / browser.stem
@@ -1042,6 +1079,33 @@ def _browser_arguments(browser: Path, profile: Path, target_url: str) -> list[st
         '--new-window',
         target_url,
     ]
+
+
+def _launch_browser(browser: Path, target_url: str) -> bool:
+    """启动浏览器，并根据进程是否存活判断是否真的启动成功。"""
+    profile = _browser_profile_dir(browser)
+    args = _browser_arguments(browser, profile, target_url)
+    logger.info('browser: launch exe=%s args=%s', browser, args)
+    try:
+        process = subprocess.Popen(
+            [str(browser), *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
+    except OSError:
+        logger.exception('browser: Popen failed exe=%s', browser)
+        return False
+
+    time.sleep(0.8)
+    exit_code = process.poll()
+    logger.info(
+        'browser: pid=%s exit_after_800ms=%r',
+        process.pid,
+        exit_code,
+    )
+    return exit_code is None
 
 
 class OverviewView(QWidget):
