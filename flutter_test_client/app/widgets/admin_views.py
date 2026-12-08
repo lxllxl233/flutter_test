@@ -947,14 +947,21 @@ class ReportDetailView(QWidget):
         opened = False
         default_browser: Path | None = None
         if sys.platform == 'win32':
-            default_browser = _default_http_browser()
-            logger.info('open report: default browser=%s', default_browser)
-            if default_browser is not None:
-                opened = _launch_browser(default_browser, target_url)
-                logger.info(
-                    'open report: default browser started=%s',
-                    opened,
-                )
+            # 优先交给已经运行在交互桌面里的 Explorer 打开。Python
+            # 子进程可能继承了不同的权限令牌/受限环境，直接 Popen 浏览器
+            # 会出现“请求发出但没有可见窗口”；Explorer 的 ShellExecute
+            # 才等价于用户手动点击链接。
+            opened = _open_with_explorer(target_url)
+            logger.info('open report: explorer shell opened=%s', opened)
+            if not opened:
+                default_browser = _default_http_browser()
+                logger.info('open report: default browser=%s', default_browser)
+                if default_browser is not None:
+                    opened = _launch_browser(default_browser, target_url)
+                    logger.info(
+                        'open report: default browser started=%s',
+                        opened,
+                    )
         if not opened and default_browser is None:
             try:
                 opened = QDesktopServices.openUrl(QUrl(target_url))
@@ -1026,6 +1033,29 @@ def _windows_browser_paths() -> list[Path]:
         seen.add(key)
         unique.append(path)
     return unique
+
+
+def _open_with_explorer(target_url: str) -> bool:
+    """通过 Explorer 的 ShellExecute 打开 URL，等价于用户点击链接。"""
+    if sys.platform != 'win32':
+        return False
+    explorer = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'explorer.exe'
+    if not explorer.is_file():
+        logger.warning('explorer: not found path=%s', explorer)
+        return False
+    try:
+        process = subprocess.Popen(
+            [str(explorer), target_url],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
+        logger.info('explorer: pid=%s url=%s', process.pid, target_url)
+        return True
+    except OSError:
+        logger.exception('explorer: launch failed')
+        return False
 
 
 def _default_http_browser() -> Path | None:
