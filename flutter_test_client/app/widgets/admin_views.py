@@ -1063,11 +1063,14 @@ def _browser_profile_dir(browser: Path) -> Path:
 
 
 def _browser_arguments(browser: Path, profile: Path, target_url: str) -> list[str]:
-    """构造 Chromium 浏览器的启动参数。"""
+    """构造浏览器的启动参数。
+
+    Chrome 的默认配置可能不可写，使用独立配置；Edge 在受限环境下用
+    默认配置反而更容易复用已有窗口，因此不强制替换 profile。
+    """
     if browser.name.lower() == 'firefox.exe':
         return ['-no-remote', target_url]
-    return [
-        f'--user-data-dir={profile}',
+    args = [
         '--no-first-run',
         '--no-default-browser-check',
         '--disable-crash-reporter',
@@ -1079,6 +1082,9 @@ def _browser_arguments(browser: Path, profile: Path, target_url: str) -> list[st
         '--new-window',
         target_url,
     ]
+    if browser.name.lower() == 'chrome.exe':
+        args.insert(0, f'--user-data-dir={profile}')
+    return args
 
 
 def _launch_browser(browser: Path, target_url: str) -> bool:
@@ -1105,7 +1111,8 @@ def _launch_browser(browser: Path, target_url: str) -> bool:
         process.pid,
         exit_code,
     )
-    return exit_code is None
+    # Chromium 可能把 URL 交给已有实例后以 0 退出，这仍然算打开成功。
+    return exit_code in (None, 0)
 
 
 class OverviewView(QWidget):
