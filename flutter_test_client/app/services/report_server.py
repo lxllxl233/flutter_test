@@ -7,17 +7,20 @@ Chromium 会拦截这些请求，页面停留在空白或加载中。这里用�
 from __future__ import annotations
 
 import atexit
+import logging
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+logger = logging.getLogger('flutter_test_client.report_server')
 
 
 class _ReportHandler(SimpleHTTPRequestHandler):
     """报告静态文件处理器，不向控制台输出每个请求。"""
 
     def log_message(self, format: str, *args: object) -> None:
-        pass
+        logger.info('http %s %s', self.command, self.path)
 
 
 class _ReportHTTPServer(ThreadingHTTPServer):
@@ -30,6 +33,7 @@ class ReportServer:
 
     def __init__(self, report_dir: Path) -> None:
         self.report_dir = report_dir.resolve()
+        logger.info('server: starting report_dir=%s', self.report_dir)
         self.server = _ReportHTTPServer(
             ('127.0.0.1', 0),
             partial(_ReportHandler, directory=str(self.report_dir)),
@@ -41,6 +45,7 @@ class ReportServer:
             daemon=True,
         )
         self.thread.start()
+        logger.info('server: listening url=%s', self.url)
 
     def close(self) -> None:
         self.server.shutdown()

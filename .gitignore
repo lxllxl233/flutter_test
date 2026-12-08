@@ -9,3 +9,4 @@ debug.log
 allure-report/
 flutter_test_browser/
 flutter_test_client/flutter_test_browser/
+flutter_test_client/client.log

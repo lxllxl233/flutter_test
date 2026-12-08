@@ -15,6 +15,7 @@ from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication
 
+from app.client_log import configure_logging
 from app.main_window import MainWindow
 from app.theme import apply_theme
 from app.widgets.dialogs import ProjectPickerDialog
@@ -41,6 +42,7 @@ def _recent_projects(settings: QSettings) -> list[str]:
 
 
 def main() -> int:
+    configure_logging()
     parser = argparse.ArgumentParser(description='Flutter Test Studio')
     parser.add_argument(
         '--project',

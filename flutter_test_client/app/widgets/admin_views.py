@@ -1,6 +1,7 @@
 """后台管理风格的列表页与 Allure 报告页。"""
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import sys
@@ -46,6 +47,8 @@ from app.services.project import (
     scan_reports,
 )
 from app.services.report_server import report_url
+
+logger = logging.getLogger('flutter_test_client.report')
 
 TABLE_STYLE = """
 QTableWidget {
@@ -906,9 +909,17 @@ class ReportDetailView(QWidget):
             self.createRequested.emit(self.record)
 
     def _open_external(self) -> None:
+        logger.info('open report: clicked')
         if self.record is None:
+            logger.warning('open report: no record selected')
             return
         index = self.record.report_index
+        logger.info(
+            'open report: record=%s index=%s exists=%s',
+            self.record.path,
+            index,
+            index.is_file(),
+        )
         if not index.is_file():
             QMessageBox.information(
                 self,
@@ -920,7 +931,9 @@ class ReportDetailView(QWidget):
             # 始终用 localhost 随机端口提供报告，避免 file:// 下的
             # XHR/同源限制，也避免浏览器直接打开目录内的 index.html。
             target_url = report_url(index.parent)
+            logger.info('open report: server ready url=%s', target_url)
         except OSError as exc:
+            logger.exception('open report: server start failed')
             QMessageBox.warning(
                 self,
                 '无法启动报告服务',
@@ -931,26 +944,39 @@ class ReportDetailView(QWidget):
         opened = False
         try:
             opened = QDesktopServices.openUrl(QUrl(target_url))
+            logger.info('open report: QDesktopServices returned %r', opened)
         except Exception:  # noqa: BLE001
+            logger.exception('open report: QDesktopServices failed')
             opened = False
         if not opened:
             try:
                 opened = webbrowser.open(target_url)
+                logger.info('open report: webbrowser returned %r', opened)
             except Exception:  # noqa: BLE001
+                logger.exception('open report: webbrowser failed')
                 opened = False
         if not opened and sys.platform == 'win32':
             # 极端情况下系统没有可用的默认浏览器，再按已安装浏览器兜底。
             for browser in _windows_browser_paths():
+                logger.info('open report: trying fallback browser=%s', browser)
                 profile = _browser_profile_dir(browser)
                 args = _browser_arguments(browser, profile, target_url)
                 result = QProcess.startDetached(str(browser), args)
                 started = result[0] if isinstance(result, tuple) else bool(result)
+                logger.info(
+                    'open report: fallback browser=%s result=%r started=%s',
+                    browser,
+                    result,
+                    started,
+                )
                 if started:
                     opened = True
                     break
         if opened:
             self.statusInfo.emit(f'已在默认浏览器打开：{target_url}')
+            logger.info('open report: success url=%s', target_url)
             return
+        logger.error('open report: all browser launch methods failed')
         QMessageBox.warning(
             self,
             '无法打开浏览器',
