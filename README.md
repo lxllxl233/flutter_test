@@ -125,7 +125,8 @@ python main.py --project ../simple_project
 - 顶部环境下拉框读取 `config/**/*.json` 的 `env_name`，构建时把环境传给框架；
 - 构建前自动设置 `FRAME_PROJECT_NAME`、`FRAME_PROJECT_ROOT`、`FRAME_TEST_BED`、`FRAME_CASE_IDS` 或 `FRAME_TASK`；
 - 选中测试计划后直接构建该计划，不需要手动输入用例 id；
-- 报告目录可对某次构建执行 `allure generate`，右侧展示结果摘要，并可将完整 HTML 报告下载到本地；
+- 报告目录可对某次构建执行 `allure generate`，右侧展示结果摘要，并可将完整 Allure 报告打包下载，也可复制本地报告链接；
+- 打开 `.dsl` 文件后可以「预览 pytest」（`Ctrl+Shift+P`），把编辑器里的内容转译成等价的 pytest 用例写法；
 - 底部构建窗口显示命令行、工作目录、实时日志、退出码和 pytest 统计。
 
 ![项目总览](img/客户端-项目总览.png)
@@ -147,6 +148,8 @@ flutter_test/
 │   │   ├── dsl/
 │   │   │   ├── parser.py           # .dsl -> CaseDef
 │   │   │   ├── compiler.py         # CaseDef -> pytest 用例
+│   │   │   ├── preview.py          # CaseDef -> 等价的 pytest 写法（客户端预览）
+│   │   │   ├── naming.py           # 用例名 -> pytest 函数名
 │   │   │   ├── runtime.py          # 前后置、步骤、输出、断言执行
 │   │   │   ├── plugin.py           # pytest 收集 .dsl 文件的插件
 │   │   │   ├── registry.py         # 关键字 / 夹具注册
@@ -216,6 +219,20 @@ flutter_test/
 ![DSL 用例结构](img/DSL用例结构图.png)
 
 *图 5：基本信息、前后置和步骤三段式结构；一个 `.dsl` 文件可以包含多条用例。*
+
+### 在客户端预览 pytest
+
+DSL 负责编排，真正被执行的是框架编译出来的 pytest 用例。想确认「这段 DSL 会变成什么样的 pytest 代码」时，在客户端打开 `.dsl` 文件，点右上角「预览 pytest」（或 `Ctrl+Shift+P`），弹窗会按解析出来的 `CaseDef` 渲染等价写法：`@frame_case` 装饰器、fixture 形参、`with allure.step(...)`，以及 `输出` → `logger.info`、`断言` → `assert`。
+
+![预览 pytest 按钮](img/客户端-预览pytest按钮.png)
+
+*图 6：打开 `.dsl` 文件后，用例编辑区右上角出现「预览 pytest」。*
+
+![pytest 预览弹窗](img/客户端-pytest预览.png)
+
+*图 7：弹窗展示当前编辑器内容（含未保存修改）转译出的 pytest 写法，可以一键复制。*
+
+预览只用于对照阅读，不改变执行方式：真正跑用例时仍然由 `frame.core.dsl.runtime` 逐条执行 DSL 节点。
 
 ### 三个段落
 
@@ -296,7 +313,8 @@ def login(username, password):
 - 没有在 `params` 中映射的参数按同名处理；
 - 未传且没有默认值的参数会在调用前报错，不会把错误拖到业务代码里；
 - `is_retry=True` 是默认值，关键字自动获得重试能力；
-- 需要在关键字里同时记录前置信息时，统一使用框架 logger，不要使用 `print`。
+- 需要在关键字里同时记录前置信息时，统一使用框架 logger，不要使用 `print`；
+- 关键字在某个 DSL 步骤里执行时，它写出的 logger 日志会自动归到该步骤的「步骤日志」里。
 
 如果项目需要限制导入范围，可以在 `project_config.py` 或 `self_conf.json` 中设置 `DSL_LIB_MODULES`，显式列出要加载的模块。
 
@@ -321,6 +339,8 @@ def user_credentials(测试上下文):
 ```
 
 > 装饰器名是 `frame_fixure`（框架历史拼写，保持兼容），不是 `fixture`。
+
+前后置里的日志会自动跟着它自己的步骤走：`yield` 之前的前置日志挂到「Set up」里该夹具的步骤上，`yield` 之后的后置日志挂到「Tear down」对应步骤，展开步骤即可查看。
 
 夹具层级：
 
@@ -495,15 +515,27 @@ CONFIG_DICT['AUTO_CREATE_ALLURE_REPORT'] = True
 
 或在 `self_conf.json` 的 `frame_conf` 中覆盖。自动生成依赖 `allure` 命令在 `PATH` 中可用；没有安装 CLI 时，pytest 仍会正常执行，只是没有 HTML 报告。
 
-报告默认使用 `--single-file` 生成，CSS、JS 和测试数据都内嵌在 `index.html`，可以直接在浏览器打开。Allure 中展开步骤后，可以在「步骤日志」附件里看到该步骤执行期间 logger 输出的内容。
+报告默认使用 `--single-file` 生成，CSS、JS 和测试数据都内嵌在 `index.html`，可以直接在浏览器打开。
+
+日志按「步骤」归档：每个步骤执行期间 `logger` 的输出会作为「步骤日志」附件挂在该步骤下，展开步骤就能看到；前后置（Set up / Tear down）的日志同理挂在自己的步骤上。用例级别不再额外挂一份整篇 `log`，避免和步骤日志重复。
+
+![在步骤里查看 logger 输出](img/Allure-步骤日志.png)
+
+*图 8：展开「使用正确的用户名和密码登录」，步骤下面就是这一步的 logger 输出。*
+
+![前后置步骤的日志](img/Allure-前置日志.png)
+
+*图 9：「Set up」里的「用户凭据」「测试上下文」也各带一个「步骤日志」附件，前置/后置日志不会混到用例级别。*
+
+完整运行日志仍然写入 `simple_project/case_log/<时间戳>.log`；报告里只保留按步骤归档的部分，方便定位某一步做了什么。
 
 ![Allure 报告摘要](img/客户端-Allure报告.png)
 
-*图 6：桌面端读取 Allure 原始结果，展示总数、通过/失败和用例明细；点击「下载报告」保存完整 HTML。*
+*图 10：桌面端读取 Allure 原始结果，展示总数、通过/失败和用例明细；点击「下载报告」保存 Allure 报告压缩包，也可复制本地链接预览。*
 
 ![报告列表倒序](img/客户端-报告列表.png)
 
-*图 7：报告目录按构建时间倒序展示，左侧资源树和右侧列表都让最新记录排在最上面。*
+*图 11：报告目录按构建时间倒序展示，左侧资源树和右侧列表都让最新记录排在最上面。*
 
 > 只有包含 `*-result.json` 的构建记录才能生成 Allure 报告。空构建或旧的 HTML 报告目录不会被当作原始结果，客户端会提示“没有可生成的 Allure 结果”，不再把 Allure 的 Java 异常直接弹给用户。
 
@@ -536,7 +568,7 @@ CONFIG_DICT['AUTO_CREATE_ALLURE_REPORT'] = True
 ## 开发约定
 
 - Python 版本使用 3.10；
-- 业务代码、关键字、夹具统一使用框架 logger，不写 `print`；
+- 业务代码、关键字、夹具统一使用框架 logger，不写 `print`；框架 logger 在步骤和前后置里会自动归档到报告对应步骤；
 - DSL 只做步骤编排，复杂数据准备放到关键字或夹具；
 - 用例 id 必须唯一，标签会自动补上用例 id；
 - 用例文件使用小写蛇形命名，例如 `create_order.dsl`；
@@ -575,6 +607,10 @@ CONFIG_DICT['AUTO_CREATE_ALLURE_REPORT'] = True
 ### 提示找不到 `allure` 命令
 
 框架的 Python 依赖只包含 `allure-pytest`，HTML 报告还需要安装 Allure CLI。安装后确认 `allure --version` 可执行；否则先把 `AUTO_CREATE_ALLURE_REPORT` 设为 `False`，只查看 pytest 结果和原始结果文件。
+
+### 报告里为什么没有整篇 log
+
+框架 logger 不再向 root 传播，pytest 的 caplog 就不会再抓一份整篇日志，报告里也就不会多出一个和「步骤日志」重复的 `log` 附件。每一步的日志看该步骤的「步骤日志」，要完整时间线就看 `simple_project/case_log/<时间戳>.log`。
 
 ### 桌面客户端无法启动
 

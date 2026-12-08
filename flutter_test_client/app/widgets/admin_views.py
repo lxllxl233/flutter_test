@@ -9,6 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -43,6 +44,8 @@ from app.services.project import (
     scan_plans,
     scan_reports,
 )
+from app.services.report_server import report_url
+
 logger = logging.getLogger('flutter_test_client.report')
 
 TABLE_STYLE = """
@@ -800,7 +803,7 @@ class ReportListView(QWidget):
 
 
 class ReportDetailView(QWidget):
-    """右侧渲染 Allure 结果摘要，并支持下载完整 HTML 报告。"""
+    """右侧渲染 Allure 结果摘要，支持下载报告包和复制预览链接。"""
 
     createRequested = Signal(object)
     statusInfo = Signal(str)
@@ -825,6 +828,10 @@ class ReportDetailView(QWidget):
         self.download_button.setObjectName('PrimaryButton')
         self.download_button.clicked.connect(self._download_report)
         title_row.addWidget(self.download_button)
+        self.copy_button = QPushButton('复制报告链接')
+        self.copy_button.setObjectName('TextButton')
+        self.copy_button.clicked.connect(self._copy_report_link)
+        title_row.addWidget(self.copy_button)
         self.create_button = QPushButton('创建 Allure 报告')
         self.create_button.setObjectName('PrimaryButton')
         self.create_button.clicked.connect(self._request_create)
@@ -860,6 +867,7 @@ class ReportDetailView(QWidget):
                 f'   ·   {display_relative(self.project, record.report_index) if self.project else record.report_index.name}'
             )
             self.download_button.setVisible(True)
+            self.copy_button.setVisible(True)
             self.create_button.setVisible(False)
             self.browser.setHtml(_allure_summary_html(record))
         elif not record.has_results:
@@ -867,6 +875,7 @@ class ReportDetailView(QWidget):
                 f'构建记录：{record.path} · 没有 Allure 原始结果'
             )
             self.download_button.setVisible(False)
+            self.copy_button.setVisible(False)
             self.create_button.setVisible(False)
             self.browser.setHtml(
                 f"""
@@ -881,6 +890,7 @@ class ReportDetailView(QWidget):
         else:
             self.meta.setText(f'构建记录：{record.path} · Allure 报告尚未生成')
             self.download_button.setVisible(False)
+            self.copy_button.setVisible(False)
             self.create_button.setVisible(True)
             self.browser.setHtml(
                 f"""
@@ -903,6 +913,19 @@ class ReportDetailView(QWidget):
         if self.record is not None:
             self.createRequested.emit(self.record)
 
+    def _copy_report_link(self) -> None:
+        if self.record is None or not self.record.report_index.is_file():
+            return
+        try:
+            url = report_url(self.record.report_index.parent)
+        except OSError as exc:
+            logger.exception('copy report link: server start failed')
+            QMessageBox.warning(self, '无法生成链接', str(exc))
+            return
+        QApplication.clipboard().setText(url)
+        self.statusInfo.emit(f'报告链接已复制：{url}')
+        logger.info('copy report link: url=%s', url)
+
     def _download_report(self) -> None:
         logger.info('download report: clicked')
         if self.record is None:
@@ -920,72 +943,38 @@ class ReportDetailView(QWidget):
         safe_name = safe_name or 'allure-report'
         downloads = Path.home() / 'Downloads'
         default_dir = downloads if downloads.is_dir() else Path.home()
-        single_file = _is_single_file_report(index)
-
-        if single_file:
-            suggested = default_dir / f'Allure-{safe_name}.html'
-            filename, _ = QFileDialog.getSaveFileName(
-                self,
-                '下载 Allure 报告',
-                str(suggested),
-                'HTML 报告 (*.html *.htm)',
+        suggested = default_dir / f'Allure-{safe_name}.zip'
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            '下载 Allure 报告',
+            str(suggested),
+            'ZIP 压缩包 (*.zip)',
+        )
+        if not filename:
+            return
+        target = Path(filename)
+        if target.suffix.lower() != '.zip':
+            target = target.with_suffix('.zip')
+        try:
+            archive = shutil.make_archive(
+                str(target.with_suffix('')),
+                'zip',
+                root_dir=str(index.parent),
             )
-            if not filename:
-                return
-            target = Path(filename)
-            if target.suffix.lower() not in {'.html', '.htm'}:
-                target = target.with_suffix('.html')
-            try:
-                shutil.copy2(index, target)
-            except OSError as exc:
-                logger.exception('download report: copy failed')
-                QMessageBox.warning(self, '下载失败', str(exc))
-                return
-        else:
-            suggested = default_dir / f'Allure-{safe_name}.zip'
-            filename, _ = QFileDialog.getSaveFileName(
-                self,
-                '下载 Allure 报告',
-                str(suggested),
-                'ZIP 压缩包 (*.zip)',
-            )
-            if not filename:
-                return
-            target = Path(filename)
-            if target.suffix.lower() != '.zip':
-                target = target.with_suffix('.zip')
-            try:
-                archive = shutil.make_archive(
-                    str(target.with_suffix('')),
-                    'zip',
-                    root_dir=str(index.parent),
-                )
-                target = Path(archive)
-            except OSError as exc:
-                logger.exception('download report: zip failed')
-                QMessageBox.warning(self, '下载失败', str(exc))
-                return
+            target = Path(archive)
+        except OSError as exc:
+            logger.exception('download report: zip failed')
+            QMessageBox.warning(self, '下载失败', str(exc))
+            return
 
-        logger.info('download report: saved target=%s single=%s', target, single_file)
+        logger.info('download report: saved target=%s', target)
         self.statusInfo.emit(f'报告已下载：{target}')
         QMessageBox.information(
             self,
             '下载完成',
-            f'报告已保存到：\n{target}\n\n'
-            'HTML 报告可直接双击，用浏览器打开。',
+            f'Allure 报告压缩包已保存到：\n{target}\n\n'
+            '解压后双击 index.html 即可查看完整报告。',
         )
-
-
-def _is_single_file_report(index: Path) -> bool:
-    """判断报告是否是 Allure --single-file 生成的独立 HTML。"""
-    try:
-        if index.stat().st_size < 1_000_000:
-            return False
-        with index.open('r', encoding='utf-8', errors='ignore') as handle:
-            head = handle.read(4096)
-    except OSError:
-        return False
-    return 'src="app.js"' not in head
 
 
 class OverviewView(QWidget):

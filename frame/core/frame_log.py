@@ -70,6 +70,11 @@ class TestLogger:
         file_handler.setFormatter(file_formatter)
         self.logger.addHandler(file_handler)
 
+        # 框架日志只走自己的 handler：不再向 root 传播，否则 pytest 的 caplog
+        # 会再抓一份，Allure 报告里就会多出一个和「步骤日志」重复的整篇 log 附件。
+        # 需要汇总日志时看 case_log 目录下的日志文件。
+        self.logger.propagate = False
+
     def set_driver(self, driver):
         """设置浏览器驱动（用于截图）"""
         self._driver = driver

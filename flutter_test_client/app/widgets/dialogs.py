@@ -4,9 +4,10 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -41,6 +42,7 @@ from app.services.project import (
     scan_cases,
     validate_entry_name,
 )
+from app.widgets.code_editor import CodeEditor
 
 
 def choose_directory(parent: QWidget, title: str, start: str = '') -> str:
@@ -912,6 +914,80 @@ def _help_html(keywords: list[str]) -> str:
       <li>在文件树右键：新建文件 / 新建目录 / 重命名 / 删除</li>
     </ul>
     """
+
+
+class PytestPreviewDialog(QDialog):
+    """把 DSL 转译出的 pytest 写法展示出来（只读预览）。"""
+
+    def __init__(
+        self,
+        code: str,
+        *,
+        source: str = '',
+        case_count: int = 0,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle('pytest 预览 · Flutter Test Studio')
+        self.resize(1020, 720)
+        self._code = code
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 18)
+        layout.setSpacing(10)
+
+        title_row = QHBoxLayout()
+        title = QLabel('pytest 预览')
+        title.setObjectName('PageTitle')
+        title_row.addWidget(title)
+        title_row.addStretch(1)
+        if source:
+            source_label = QLabel(source)
+            source_label.setObjectName('MutedLabel')
+            source_label.setToolTip(source)
+            title_row.addWidget(source_label)
+        layout.addLayout(title_row)
+
+        hint = QLabel(
+            f'{case_count} 条用例 · 步骤 → allure.step，输出 → logger.info，'
+            '断言 → assert；实际执行仍由 DSL runtime 调度，这里只看等价写法。'
+        )
+        hint.setObjectName('MutedLabel')
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        card = QFrame()
+        card.setObjectName('Card')
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(1, 1, 1, 1)
+        card_layout.setSpacing(0)
+        self.editor = CodeEditor()
+        self.editor.setReadOnly(True)
+        self.editor.set_language('python')
+        self.editor.setPlainText(code)
+        card_layout.addWidget(self.editor)
+        layout.addWidget(card, 1)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(10)
+        copy = QPushButton('复制代码')
+        copy.setObjectName('TonalButton')
+        copy.clicked.connect(self._copy)
+        buttons.addWidget(copy)
+        self.copy_hint = QLabel('')
+        self.copy_hint.setObjectName('MutedLabel')
+        buttons.addWidget(self.copy_hint)
+        buttons.addStretch(1)
+        close = QPushButton('关闭')
+        close.setObjectName('PrimaryButton')
+        close.clicked.connect(self.accept)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
+
+    def _copy(self) -> None:
+        QApplication.clipboard().setText(self._code)
+        self.copy_hint.setText('已复制到剪贴板')
+        QTimer.singleShot(2000, lambda: self.copy_hint.setText(''))
 
 
 def confirm_save(parent: QWidget, filename: str) -> str:

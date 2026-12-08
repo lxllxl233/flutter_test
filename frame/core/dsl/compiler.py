@@ -7,20 +7,10 @@
 """
 from __future__ import annotations
 
-import re
-
+from frame.core.dsl.naming import case_function_name
 from frame.core.dsl.nodes import CaseDef
 from frame.core.dsl.runtime import run_case
 from frame.utils.common_utils import frame_case
-
-
-def _case_name_suffix(name: str) -> str:
-    suffix = re.sub(r'\W', '_', name, flags=re.UNICODE).strip('_')
-    if not suffix:
-        return 'case'
-    if suffix[0].isdigit():
-        suffix = f'case_{suffix}'
-    return suffix
 
 
 def build_test_case(case: CaseDef):
@@ -29,7 +19,7 @@ def build_test_case(case: CaseDef):
     def _run(request):
         run_case(case, request=request)
 
-    _run.__name__ = f'test_{_case_name_suffix(case.meta.name)}'
+    _run.__name__ = case_function_name(case.meta.name)
     _run.__qualname__ = _run.__name__
     _run.__doc__ = f'DSL 用例：{case.meta.name}（{case.path}:{case.line}）'
 

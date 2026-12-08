@@ -31,6 +31,7 @@ from typing import Any, Callable, Iterator
 
 import pytest
 
+from frame.core.frame_visualization import step_logged_fixture
 from frame.utils.common_utils import retry
 
 
@@ -137,10 +138,11 @@ def frame_fixure(func=None, *, name: str | None = None,
         spec = FixtureSpec(name=reg_name, func=fn)
         _FIXTURES[reg_name] = spec
         setattr(fn, '__dsl_fixture__', spec)
-        # 同时注册成 pytest fixture，conftest 里声明后按目录层级生效
+        # 同时注册成 pytest fixture，conftest 里声明后按目录层级生效；
+        # 套一层日志窗口，让前置/后置的 logger 输出跟着 Set up / Tear down 步骤进报告
         return pytest.fixture(
             scope=scope, name=reg_name, autouse=auto_use
-        )(fn)
+        )(step_logged_fixture(fn, reg_name))
 
     if func is not None:
         return decorate(func)

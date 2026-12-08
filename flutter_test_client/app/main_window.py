@@ -188,6 +188,7 @@ class MainWindow(QMainWindow):
             ('Ctrl+O', self._open_settings),
             ('F5', self.tree.refresh),
             ('Ctrl+S', self.file_view.save),
+            ('Ctrl+Shift+P', self.file_view.show_pytest_preview),
             ('F1', self._show_help),
         )
         for sequence, callback in shortcuts:

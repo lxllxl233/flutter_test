@@ -1,31 +1,19 @@
 """文件编辑区：DSL 高亮/补全、Markdown 预览、图片与保存。"""
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
-from PySide6.QtCore import QRect, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import (
-    QColor,
-    QDesktopServices,
-    QFont,
-    QFontMetricsF,
-    QPainter,
-    QPixmap,
-    QTextCursor,
-    QTextDocument,
-    QTextFormat,
-)
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QPixmap, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPlainTextEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QStackedWidget,
     QTextBrowser,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -39,11 +27,14 @@ from app.services.project import (
     read_text,
     write_text,
 )
-from app.theme import MONO_FAMILY, MUTED, PRIMARY
-from app.widgets.dialogs import DslHelpDialog, confirm_save
-from app.widgets.syntax import DslCompleter, DslHighlighter, SimpleHighlighter
-
-_INDENT = '    '
+from app.services.pytest_preview import (
+    PreviewError,
+    build_preview,
+    framework_root,
+)
+from app.theme import PRIMARY
+from app.widgets.code_editor import CodeEditor
+from app.widgets.dialogs import DslHelpDialog, PytestPreviewDialog, confirm_save
 
 MD_STYLESHEET = f"""
 body {{
@@ -85,162 +76,6 @@ hr {{ border: none; border-top: 1px solid #E7E0EC; margin: 14px 0; }}
 li {{ margin: 3px 0; }}
 """
 
-
-class LineNumberArea(QWidget):
-    def __init__(self, editor: 'CodeEditor') -> None:
-        super().__init__(editor)
-        self.editor = editor
-
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt 接口
-        return QSize(self.editor.line_number_area_width(), 0)
-
-    def paintEvent(self, event) -> None:  # noqa: N802 - Qt 接口
-        self.editor.line_number_area_paint_event(event)
-
-
-class CodeEditor(QPlainTextEdit):
-    """带行号、DSL 高亮和补全的代码编辑器。"""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName('Editor')
-        font = QFont('Cascadia Mono')
-        if not font.exactMatch():
-            font = QFont('Consolas')
-        font.setPointSize(11)
-        self.setFont(font)
-        self.setTabStopDistance(QFontMetricsF(self.font()).horizontalAdvance(' ') * 4)
-        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self.setFrameShape(QFrame.Shape.NoFrame)
-
-        self.line_number_area = LineNumberArea(self)
-        self.blockCountChanged.connect(self._update_line_number_area_width)
-        self.updateRequest.connect(self._update_line_number_area)
-        self.cursorPositionChanged.connect(self._highlight_current_line)
-
-        self._highlighter = None
-        self._completer: DslCompleter | None = None
-        self._keywords: list[str] = []
-        self._language = 'text'
-        self._update_line_number_area_width(0)
-        self._highlight_current_line()
-
-    def set_language(self, language: str, keywords: list[str] | None = None) -> None:
-        self._language = language
-        if keywords is not None:
-            self._keywords = keywords
-        if self._highlighter is not None:
-            self._highlighter.setDocument(None)
-            self._highlighter = None
-        if language == 'dsl':
-            self._highlighter = DslHighlighter(self.document())
-            self._highlighter.set_keywords(self._keywords)
-            if self._completer is None:
-                self._completer = DslCompleter(self)
-            self._completer.set_keywords(self._keywords)
-        elif language in {'python', 'json', 'markdown'}:
-            self._highlighter = SimpleHighlighter(self.document(), language)
-        self._highlight_current_line()
-
-    def set_keywords(self, keywords: list[str]) -> None:
-        self._keywords = keywords
-        if isinstance(self._highlighter, DslHighlighter):
-            self._highlighter.set_keywords(keywords)
-        if self._completer is not None:
-            self._completer.set_keywords(keywords)
-
-    def request_completion(self) -> None:
-        if self._completer is not None:
-            self._completer.trigger_all()
-
-    def line_number_area_width(self) -> int:
-        digits = max(2, len(str(max(1, self.blockCount()))))
-        return 18 + self.fontMetrics().horizontalAdvance('9') * digits
-
-    def _update_line_number_area_width(self, _block_count: int) -> None:
-        self.setViewportMargins(self.line_number_area_width(), 0, 0, 0)
-
-    def _update_line_number_area(self, rect: QRect, dy: int) -> None:
-        if dy:
-            self.line_number_area.scroll(0, dy)
-        else:
-            self.line_number_area.update(
-                0, rect.y(), self.line_number_area.width(), rect.height()
-            )
-        if rect.contains(self.viewport().rect()):
-            self._update_line_number_area_width(0)
-
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt 接口
-        super().resizeEvent(event)
-        contents = self.contentsRect()
-        self.line_number_area.setGeometry(
-            QRect(contents.left(), contents.top(),
-                  self.line_number_area_width(), contents.height())
-        )
-
-    def line_number_area_paint_event(self, event) -> None:
-        painter = QPainter(self.line_number_area)
-        painter.fillRect(event.rect(), QColor('#F7F2FA'))
-        block = self.firstVisibleBlock()
-        block_number = block.blockNumber()
-        top = self.blockBoundingGeometry(block).translated(self.contentOffset()).top()
-        bottom = top + self.blockBoundingRect(block).height()
-        current_block = self.textCursor().blockNumber()
-        width = self.line_number_area.width() - 8
-        while block.isValid() and top <= event.rect().bottom():
-            if block.isVisible() and bottom >= event.rect().top():
-                color = PRIMARY if block_number == current_block else QColor(MUTED)
-                painter.setPen(color)
-                painter.setFont(self.font())
-                painter.drawText(
-                    0, int(top), width, self.fontMetrics().height(),
-                    Qt.AlignmentFlag.AlignRight, str(block_number + 1),
-                )
-            block = block.next()
-            top = bottom
-            bottom = top + self.blockBoundingRect(block).height()
-            block_number += 1
-        painter.end()
-
-    def _highlight_current_line(self) -> None:
-        selection = QTextEdit.ExtraSelection()
-        selection.format.setBackground(QColor('#F3EDF7'))
-        selection.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
-        selection.cursor = self.textCursor()
-        selection.cursor.clearSelection()
-        self.setExtraSelections([selection])
-
-    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt 接口
-        if event.key() == Qt.Key.Key_Space and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            self.request_completion()
-            event.accept()
-            return
-        if event.key() == Qt.Key.Key_Tab:
-            self.insertPlainText(_INDENT)
-            event.accept()
-            return
-        if event.key() == Qt.Key.Key_Backtab:
-            cursor = self.textCursor()
-            cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock)
-            cursor.movePosition(
-                QTextCursor.MoveOperation.Right,
-                QTextCursor.MoveMode.KeepAnchor,
-                min(len(_INDENT), len(cursor.block().text()) - len(cursor.block().text().lstrip())),
-            )
-            if cursor.selectedText() == _INDENT:
-                cursor.removeSelectedText()
-            event.accept()
-            return
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            cursor = self.textCursor()
-            line = cursor.block().text()
-            indent = re.match(r'\s*', line).group(0)
-            extra = _INDENT if line.rstrip().endswith(('(', '[', ',', '，')) else ''
-            cursor.insertText('\n' + indent + extra)
-            self.setTextCursor(cursor)
-            event.accept()
-            return
-        super().keyPressEvent(event)
 
 
 class MarkdownPreview(QTextBrowser):
@@ -333,6 +168,15 @@ class FileView(QWidget):
         title_row.addWidget(self.preview_button)
         title_row.addWidget(self.edit_button)
 
+        self.pytest_button = QPushButton('预览 pytest')
+        self.pytest_button.setObjectName('TextButton')
+        self.pytest_button.setToolTip(
+            '把当前 DSL 转译成等价的 pytest 用例写法（Ctrl+Shift+P）'
+        )
+        self.pytest_button.setVisible(False)
+        self.pytest_button.clicked.connect(self.show_pytest_preview)
+        title_row.addWidget(self.pytest_button)
+
         self.save_button = QPushButton('保存')
         self.save_button.setObjectName('TonalButton')
         self.save_button.setEnabled(False)
@@ -416,6 +260,7 @@ class FileView(QWidget):
         self.hint_bar.setVisible(False)
         self.preview_button.setVisible(False)
         self.edit_button.setVisible(False)
+        self.pytest_button.setVisible(False)
         self._set_dirty(False)
         self._loading = False
 
@@ -441,6 +286,7 @@ class FileView(QWidget):
         self._set_dirty(False)
         self.preview_button.setVisible(False)
         self.edit_button.setVisible(False)
+        self.pytest_button.setVisible(False)
         self.save_button.setEnabled(False)
         self.hint_bar.setVisible(False)
         self.markdown.set_base_dir(path.parent)
@@ -495,6 +341,9 @@ class FileView(QWidget):
             self.editor.set_language(self._language, self._keywords)
             self.stack.setCurrentWidget(self.editor)
             self.hint_bar.setVisible(self._language == 'dsl')
+            self.pytest_button.setVisible(
+                self._language == 'dsl' and framework_root(self.project) is not None
+            )
             self.save_button.setEnabled(False)
             self._set_meta(
                 path,
@@ -544,6 +393,7 @@ class FileView(QWidget):
         self.title_label.setText(self.current_path.name if self.current_path else '文件')
         self.save_button.setEnabled(False)
         self.hint_bar.setVisible(False)
+        self.pytest_button.setVisible(False)
 
     # ------------------------------------------------------------------ 保存
     def save(self) -> bool:
@@ -605,3 +455,29 @@ class FileView(QWidget):
 
     def show_help(self) -> None:
         DslHelpDialog(self._keywords, self).exec()
+
+    # ------------------------------------------------------------------ pytest 预览
+    def show_pytest_preview(self) -> None:
+        """把当前编辑器里的 DSL（含未保存修改）转译成 pytest 写法并弹窗预览。"""
+        if (
+            self.current_path is None
+            or self.current_path.suffix.lower() != '.dsl'
+            or self.project is None
+        ):
+            self.statusMessage.emit('打开 .dsl 文件后可预览 pytest')
+            return
+        try:
+            result = build_preview(
+                self.project, self.current_path, self.editor.toPlainText()
+            )
+        except PreviewError as exc:
+            self.statusMessage.emit(f'pytest 预览失败：{exc}')
+            QMessageBox.warning(self, '无法生成 pytest 预览', str(exc))
+            return
+        PytestPreviewDialog(
+            result.code,
+            source=result.source_name,
+            case_count=result.case_count,
+            parent=self,
+        ).exec()
+        self.statusMessage.emit(f'已生成 pytest 预览（{result.case_count} 条用例）')
